@@ -82,8 +82,12 @@ export default function MobilePage() {
     api.get("/settings/mobile/server-url")
       .then((res) => {
         const url = res.data.server_url || "";
-        setUrlInput(url);
         setSavedUrl(url);
+        // Nothing saved yet: if this page was opened by its network address
+        // (not localhost), that address is the one phones can reach too.
+        const host = window.location.hostname;
+        const reachable = host && !/^(localhost|127\.)/.test(host);
+        setUrlInput(url || (reachable ? buildApiUrl(`${window.location.protocol}//${host}`) : ""));
       })
       .catch(() => {});
     loadDevices();
@@ -190,10 +194,10 @@ export default function MobilePage() {
   const seconds = secondsLeft % 60;
 
   return (
-    <div className="flex min-h-screen bg-gray-50">
+    <div className="qb-shell">
       <NavSidebar />
 
-      <main className="flex-1 px-8 py-8 max-w-2xl">
+      <main className="qb-main max-w-2xl">
         {/* Header */}
         <div className="flex items-center gap-3 mb-8">
           <span className="p-2 bg-brand-100 rounded-xl">

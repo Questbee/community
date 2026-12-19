@@ -6,6 +6,19 @@ Questbee is a self-hosted, offline-first field data collection platform. Build f
 
 **No external cloud. No per-submission fees. Full data sovereignty.**
 
+![Dashboard: answers this week, activity over 14 days, setup checklist](assets/screenshots/dashboard.png)
+
+<table>
+<tr>
+<td width="50%"><img src="assets/screenshots/forms.png" alt="Forms with answer counts and live/draft status"><br><sub><b>Forms</b>: answer count, last answer and whether phones can see it.</sub></td>
+<td width="50%"><img src="assets/screenshots/submissions.png" alt="Submissions filtered by form"><br><sub><b>Submissions</b>: filter by form, open one to see every answer, export.</sub></td>
+</tr>
+<tr>
+<td width="50%"><img src="assets/screenshots/login.png" alt="Sign-in page"><br><sub><b>Sign in</b>: clear messages for a wrong password or an unreachable server.</sub></td>
+<td width="50%" align="center"><img src="assets/screenshots/phone.png" alt="Dashboard on a phone" width="45%"><br><sub><b>On a phone</b>: the dashboard works on small screens too.</sub></td>
+</tr>
+</table>
+
 ---
 
 ## Features
@@ -53,12 +66,15 @@ The setup wizard checks Docker, prompts for your admin email and password, gener
 
 > **Windows:** run `questbee install` from Command Prompt, or double-click `questbee.bat`.
 
-Once ready, open the dashboard:
+When it's ready, the terminal prints two links to open the dashboard:
 
-| Service | URL |
-|---|---|
-| Web dashboard | http://localhost:3000 |
-| API (Swagger docs) | http://localhost:8000/docs |
+```
+  This computer:    http://localhost:3000
+  On your network:  http://192.168.1.42:3000   (phones, tablets, other computers)
+  API docs:         http://localhost:8000/docs
+```
+
+Use the network link from any other device on the same Wi-Fi. When you open the dashboard that way, the **Mobile App** page fills in the server address for phones by itself.
 
 Log in with the credentials you entered during setup. **Change the password on first login.**
 

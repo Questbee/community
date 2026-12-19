@@ -77,9 +77,9 @@ export default function ApiKeysPage() {
   }
 
   return (
-    <div className="flex min-h-screen bg-gray-50">
+    <div className="qb-shell">
       <NavSidebar />
-      <main className="flex-1 p-8 max-w-3xl">
+      <main className="qb-main max-w-3xl">
         <div className="flex items-center justify-between mb-6">
           <div className="flex items-start gap-3">
             <span className="p-2 bg-brand-100 rounded-xl flex-shrink-0 mt-0.5">

@@ -24,10 +24,10 @@ export default function SettingsPage() {
   }, []);
 
   return (
-    <div className="flex min-h-screen bg-gray-50">
+    <div className="qb-shell">
       <NavSidebar />
 
-      <main className="flex-1 px-8 py-8 max-w-2xl">
+      <main className="qb-main max-w-2xl">
         <div className="flex items-center gap-3 mb-8">
           <span className="p-2 bg-brand-100 rounded-xl">
             <Settings size={20} className="text-brand-700" />

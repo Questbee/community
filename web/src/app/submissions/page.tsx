@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, Suspense } from "react";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { Inbox, Download, ChevronRight } from "lucide-react";
 import NavSidebar from "@/components/NavSidebar";
 import Spinner from "@/components/Spinner";
@@ -166,23 +166,63 @@ function SubmissionsContent() {
   const [exportFormId, setExportFormId] = useState(formId ?? "");
   const [allForms, setAllForms] = useState<{ id: string; name: string }[]>([]);
 
+  const PER_PAGE = 50;
+  const [page, setPage] = useState(1);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [counts, setCounts] = useState<Record<string, number>>({});
+  const router = useRouter();
+
+  const fetchPage = useCallback(
+    (n: number) => {
+      const q = new URLSearchParams({ page: String(n), per_page: String(PER_PAGE) });
+      if (formId) q.set("form_id", formId);
+      return api.get(`/submissions?${q.toString()}`);
+    },
+    [formId],
+  );
+
   const loadSubmissions = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const url = formId ? `/submissions?form_id=${formId}` : "/submissions";
-      const res = await api.get(url);
+      const res = await fetchPage(1);
       setSubmissions(res.data);
+      setPage(1);
+      setHasMore(res.data.length === PER_PAGE);
     } catch {
-      setError("Failed to load submissions.");
+      setError("Couldn't load submissions. Check that the server is running, then reload.");
     } finally {
       setLoading(false);
     }
-  }, [formId]);
+  }, [fetchPage]);
+
+  async function loadMore() {
+    setLoadingMore(true);
+    try {
+      const res = await fetchPage(page + 1);
+      setSubmissions((prev) => [...prev, ...res.data]);
+      setPage(page + 1);
+      setHasMore(res.data.length === PER_PAGE);
+    } catch {
+      toast("Couldn't load more submissions.", "error");
+    } finally {
+      setLoadingMore(false);
+    }
+  }
 
   useEffect(() => {
     loadSubmissions();
   }, [loadSubmissions]);
+
+  useEffect(() => {
+    api.get("/forms").then((res) => setAllForms(res.data)).catch(() => {});
+    api.get("/submissions/summary")
+      .then((res) => setCounts(Object.fromEntries(res.data.forms.map((f: { form_id: string; count: number }) => [f.form_id, f.count]))))
+      .catch(() => {});
+  }, []);
+
+  const total = formId ? counts[formId] : Object.values(counts).reduce((a, b) => a + b, 0);
 
   async function handleRowClick(submissionId: string) {
     setSelectedId(submissionId);
@@ -200,9 +240,6 @@ function SubmissionsContent() {
   function openExportModal() {
     setExportFormId(formId ?? "");
     setExportError(null);
-    if (!formId && allForms.length === 0) {
-      api.get("/forms").then((res) => setAllForms(res.data)).catch(() => {});
-    }
     setExportOpen(true);
   }
 
@@ -249,27 +286,40 @@ function SubmissionsContent() {
   }
 
   return (
-    <div className="flex min-h-screen bg-gray-50">
+    <div className="qb-shell">
       <NavSidebar />
 
       <div className="flex-1 flex overflow-hidden">
         {/* Main table */}
-        <main className="flex-1 px-8 py-8 overflow-y-auto">
-          <div className="flex items-center justify-between mb-6">
-            <div className="flex items-center gap-3">
-              <span className="p-2 bg-brand-100 rounded-xl">
-                <Inbox size={20} className="text-brand-700" />
-              </span>
-              <h1 className="text-2xl font-bold text-gray-900">Submissions</h1>
+        <main className="qb-main overflow-y-auto">
+          <div className="mb-5 flex flex-wrap items-end justify-between gap-4">
+            <div>
+              <p className="eyebrow">Answers from the field</p>
+              <h1 className="mt-1 font-display text-[28px] font-bold text-gray-900">Submissions</h1>
+              <p className="text-sm text-gray-500">
+                {total !== undefined ? <><span className="font-semibold text-gray-700">{total}</span> answer{total === 1 ? "" : "s"}{formId ? " for this form" : " across all forms"}. </> : null}
+                Click one to see everything that was filled in.
+              </p>
             </div>
-            <button
-              onClick={openExportModal}
-              className="flex items-center gap-1.5 px-4 py-2 border border-gray-300 bg-white text-gray-700 text-sm font-medium rounded-lg hover:bg-gray-50 transition-colors"
-            >
-              <Download size={14} />
-              Export
+            <button onClick={openExportModal} className="btn-primary">
+              <Download size={14} /> Export
             </button>
           </div>
+
+          {allForms.length > 0 && (
+            <div className="mb-4 flex flex-wrap gap-2" role="tablist" aria-label="Filter by form">
+              <button role="tab" aria-selected={!formId} onClick={() => router.push("/submissions")}
+                className={`chip border ${!formId ? "border-gray-900 bg-gray-900 text-white" : "border-gray-200 bg-white text-gray-700 hover:border-brand-400"}`}>
+                All forms
+              </button>
+              {allForms.map((f) => (
+                <button key={f.id} role="tab" aria-selected={formId === f.id} onClick={() => router.push(`/submissions?form_id=${f.id}`)}
+                  className={`chip border ${formId === f.id ? "border-gray-900 bg-gray-900 text-white" : "border-gray-200 bg-white text-gray-700 hover:border-brand-400"}`}>
+                  {f.name} <span className={formId === f.id ? "text-white/70" : "text-gray-400"}>{counts[f.id] ?? 0}</span>
+                </button>
+              ))}
+            </div>
+          )}
 
           {/* Export modal */}
           {exportOpen && (
@@ -373,17 +423,19 @@ function SubmissionsContent() {
           ) : submissions.length === 0 ? (
             <div className="text-center py-20 text-gray-400">
               <Inbox size={44} className="mx-auto mb-3 text-gray-300" />
-              <p className="text-base font-medium text-gray-500">No submissions yet.</p>
+              <p className="text-base font-medium text-gray-600">No answers yet.</p>
+              <p className="text-sm mt-1">Answers appear here when a phone syncs, or when someone fills a form on the web.</p>
             </div>
           ) : (
-            <div className="bg-white border border-gray-200 rounded-xl overflow-hidden">
-              <table className="w-full text-sm">
+            <>
+            <div className="bg-white border border-gray-200 rounded-xl overflow-x-auto">
+              <table className="w-full min-w-[640px] text-sm">
                 <thead className="bg-gray-50 border-b border-gray-200">
                   <tr>
                     <th className="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide">Form</th>
-                    <th className="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide">Collected At</th>
-                    <th className="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide">Submitted At</th>
-                    <th className="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide">Submitted By</th>
+                    <th className="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide">Collected</th>
+                    <th className="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide">Synced</th>
+                    <th className="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide">By</th>
                     <th className="px-4 py-3 w-8" />
                   </tr>
                 </thead>
@@ -396,14 +448,14 @@ function SubmissionsContent() {
                         selectedId === sub.id ? "bg-brand-50" : ""
                       }`}
                     >
-                      <td className="px-4 py-3 text-gray-800 font-medium">
+                      <td className="px-4 py-3 text-gray-900 font-semibold">
                         {sub.form_name ?? <span className="text-gray-400 font-mono text-xs">{sub.id.slice(0, 8)}</span>}
                       </td>
-                      <td className="px-4 py-3 text-gray-500">
-                        {sub.collected_at ? new Date(sub.collected_at).toLocaleString() : "—"}
+                      <td className="px-4 py-3 text-gray-600 whitespace-nowrap">
+                        {sub.collected_at ? new Date(sub.collected_at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "—"}
                       </td>
-                      <td className="px-4 py-3 text-gray-500">
-                        {new Date(sub.submitted_at).toLocaleString()}
+                      <td className="px-4 py-3 text-gray-500 whitespace-nowrap">
+                        {new Date(sub.submitted_at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}
                       </td>
                       <td className="px-4 py-3 text-gray-500 text-xs">{sub.submitted_by_email ?? "—"}</td>
                       <td className="px-4 py-3 text-gray-300">
@@ -414,12 +466,21 @@ function SubmissionsContent() {
                 </tbody>
               </table>
             </div>
+            <div className="mt-4 flex items-center justify-between text-sm text-gray-500">
+              <span>Showing {submissions.length}{total !== undefined ? ` of ${total}` : ""}</span>
+              {hasMore && (
+                <button onClick={loadMore} disabled={loadingMore} className="btn-ghost">
+                  {loadingMore ? "Loading…" : "Load more"}
+                </button>
+              )}
+            </div>
+            </>
           )}
         </main>
 
         {/* Side panel */}
         {selectedId && (
-          <aside className="w-80 bg-white border-l border-gray-200 overflow-y-auto p-6 flex-shrink-0">
+          <aside className="fixed inset-0 z-50 overflow-y-auto bg-white p-6 md:static md:z-auto md:w-80 md:flex-shrink-0 md:border-l md:border-gray-200">
             <div className="flex items-center justify-between mb-4">
               <h2 className="text-base font-semibold text-gray-900">Details</h2>
               <button onClick={() => { setSelectedId(null); setDetail(null); }} className="text-gray-400 hover:text-gray-600 text-xl">

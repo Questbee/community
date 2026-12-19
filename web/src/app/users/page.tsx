@@ -96,10 +96,10 @@ export default function UsersPage() {
   }
 
   return (
-    <div className="flex min-h-screen bg-gray-50">
+    <div className="qb-shell">
       <NavSidebar />
 
-      <main className="flex-1 px-8 py-8">
+      <main className="qb-main">
         <div className="flex items-center justify-between mb-6">
           <div className="flex items-center gap-3">
             <span className="p-2 bg-brand-100 rounded-xl">

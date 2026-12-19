@@ -1,6 +1,8 @@
 "use client";
 
 import { useState } from "react";
+import { ArrowRight } from "lucide-react";
+import LoginStage from "@/components/LoginStage";
 import api, { setAuthCookies } from "@/lib/api";
 
 export default function LoginPage() {
@@ -16,77 +18,55 @@ export default function LoginPage() {
     try {
       const res = await api.post("/auth/login", { email, password });
       setAuthCookies(res.data.access_token, res.data.refresh_token);
-      if (res.data.force_password_reset) {
-        window.location.href = "/change-password";
-      } else {
-        window.location.href = "/dashboard";
-      }
-    } catch (err: any) {
-      const status = err?.response?.status;
-      if (status === 401) {
-        setError("Invalid email or password.");
-      } else {
-        setError("Something went wrong. Please try again.");
-      }
+      window.location.href = res.data.force_password_reset ? "/change-password" : "/dashboard";
+    } catch (err: unknown) {
+      const status = (err as { response?: { status?: number } })?.response?.status;
+      if (status === 401) setError("That email and password don't match. Check them and try again.");
+      else if (!status) setError(`Can't reach the Questbee server at ${api.defaults.baseURL}. Is it running?`);
+      else setError("Something went wrong on the server. Try again in a moment.");
     } finally {
       setLoading(false);
     }
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gray-50">
-      <div className="w-full max-w-sm bg-white rounded-2xl shadow-sm border border-gray-200 p-8">
-        <div className="mb-8 text-center">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/questbee-icon.svg" alt="Questbee" className="w-16 h-16 rounded-2xl mx-auto mb-4" />
-          <h1 className="text-2xl font-bold text-gray-900">Questbee</h1>
-          <p className="text-sm text-gray-500 mt-1">Sign in to your dashboard</p>
+    <div className="grid min-h-screen lg:grid-cols-[1.1fr_1fr]">
+      <LoginStage />
+      <main className="flex items-center justify-center bg-gray-50 px-6 py-12">
+        <div className="w-full max-w-sm">
+          <div className="mb-8 flex items-center gap-3">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/questbee-icon.svg" alt="" className="h-12 w-12 drop-shadow-[0_8px_18px_rgba(245,158,11,.45)]" />
+            <div>
+              <h1 className="font-display text-2xl font-bold text-gray-900">Quest<span className="text-brand-600">bee</span></h1>
+              <p className="text-sm text-gray-500">Sign in to your dashboard</p>
+            </div>
+          </div>
+
+          <form onSubmit={handleSubmit} className="space-y-4">
+            <div>
+              <label htmlFor="email" className="mb-1.5 block text-sm font-semibold text-gray-700">Email</label>
+              <input id="email" type="email" required autoFocus autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)}
+                className="w-full rounded-xl border border-gray-300 bg-white px-3.5 py-2.5 text-sm focus:outline-none focus:ring-4 focus:ring-brand-200 focus:border-brand-500" />
+            </div>
+            <div>
+              <label htmlFor="password" className="mb-1.5 block text-sm font-semibold text-gray-700">Password</label>
+              <input id="password" type="password" required autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)}
+                className="w-full rounded-xl border border-gray-300 bg-white px-3.5 py-2.5 text-sm focus:outline-none focus:ring-4 focus:ring-brand-200 focus:border-brand-500" />
+            </div>
+
+            {error && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-700">{error}</p>}
+
+            <button type="submit" disabled={loading} className="btn-primary w-full !py-2.5">
+              {loading ? "Signing in…" : <>Sign in <ArrowRight size={16} /></>}
+            </button>
+          </form>
+
+          <p className="mt-6 text-xs leading-relaxed text-gray-500">
+            First time? Use the admin email and password you chose when installing. You&rsquo;ll be asked to set a new password.
+          </p>
         </div>
-
-        <form onSubmit={handleSubmit} className="space-y-4">
-          <div>
-            <label htmlFor="email" className="block text-sm font-medium text-gray-700 mb-1">
-              Email
-            </label>
-            <input
-              id="email"
-              type="email"
-              required
-              autoComplete="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
-            />
-          </div>
-
-          <div>
-            <label htmlFor="password" className="block text-sm font-medium text-gray-700 mb-1">
-              Password
-            </label>
-            <input
-              id="password"
-              type="password"
-              required
-              autoComplete="current-password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
-            />
-          </div>
-
-          {error && (
-            <p className="text-sm text-red-600">{error}</p>
-          )}
-
-          <button
-            type="submit"
-            disabled={loading}
-            className="w-full py-2 px-4 bg-brand-600 hover:bg-brand-700 text-white font-medium rounded-lg text-sm disabled:opacity-50 transition-colors"
-          >
-            {loading ? "Signing in…" : "Sign in"}
-          </button>
-        </form>
-      </div>
+      </main>
     </div>
   );
 }

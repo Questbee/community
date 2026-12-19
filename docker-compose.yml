@@ -56,6 +56,8 @@ services:
         condition: service_healthy
     environment:
       NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000/api/v1}
+      # Only for the startup message's "On your network" link (./questbee start sets it)
+      HOST_LAN_IP: ${HOST_LAN_IP:-}
     networks:
       - external
     ports:

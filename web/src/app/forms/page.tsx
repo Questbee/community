@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { FileText, Plus, ArrowLeft, Trash2, Inbox } from "lucide-react";
+import { FileText, Plus, ArrowLeft, Trash2, Inbox, PenLine, FolderOpen } from "lucide-react";
 import NavSidebar from "@/components/NavSidebar";
 import Modal from "@/components/Modal";
 import Spinner from "@/components/Spinner";
@@ -35,6 +35,9 @@ function FormsContent() {
   const [deleteTarget, setDeleteTarget] = useState<Form | null>(null);
   const [deleteConfirm, setDeleteConfirm] = useState("");
   const [deleting, setDeleting] = useState(false);
+  const [projects, setProjects] = useState<{ id: string; name: string }[]>([]);
+  const [newProject, setNewProject] = useState<string>("");
+  const [stats, setStats] = useState<Record<string, { count: number; last: string | null }>>({});
 
   const loadForms = useCallback(async () => {
     setLoading(true);
@@ -53,14 +56,21 @@ function FormsContent() {
   useEffect(() => {
     loadForms();
     api.get("/auth/me").then((res) => setIsAdmin(res.data.role === "admin")).catch(() => {});
-    if (projectId) {
-      api.get("/projects")
-        .then((res) => {
-          const p = res.data.find((proj: { id: string; name: string }) => proj.id === projectId);
-          if (p) setProjectName(p.name);
-        })
-        .catch(() => {});
-    }
+    api.get("/projects")
+      .then((res) => {
+        setProjects(res.data);
+        const p = res.data.find((proj: { id: string; name: string }) => proj.id === projectId);
+        if (p) setProjectName(p.name);
+        setNewProject(projectId ?? res.data[0]?.id ?? "");
+      })
+      .catch(() => {});
+    api.get("/submissions/summary")
+      .then((res) => {
+        const m: Record<string, { count: number; last: string | null }> = {};
+        for (const f of res.data.forms) m[f.form_id] = { count: f.count, last: f.last_submitted_at };
+        setStats(m);
+      })
+      .catch(() => {});
   }, [loadForms, projectId]);
 
   async function handleDeleteForm() {
@@ -81,11 +91,12 @@ function FormsContent() {
 
   async function handleCreateForm(e: React.FormEvent) {
     e.preventDefault();
-    if (!projectId) return;
+    const target = projectId ?? newProject;
+    if (!target) return;
     setCreating(true);
     try {
       const res = await api.post("/forms", {
-        project_id: projectId,
+        project_id: target,
         name: newName,
         schema_json: { version: 1, title: newName, fields: [] },
       });
@@ -100,39 +111,38 @@ function FormsContent() {
   }
 
   return (
-    <div className="flex min-h-screen bg-gray-50">
+    <div className="qb-shell">
       <NavSidebar />
 
-      <main className="flex-1 px-8 py-8">
-        <div className="flex items-center justify-between mb-8">
+      <main className="qb-main">
+        <div className="mb-7 flex flex-wrap items-end justify-between gap-4">
           <div className="flex items-center gap-3">
-            <button
-              onClick={() => router.push("/dashboard")}
-              className="p-1.5 text-gray-400 hover:text-gray-600 hover:bg-gray-100 rounded-lg transition-colors"
-              title="Back to Dashboard"
-            >
-              <ArrowLeft size={18} />
-            </button>
-            <span className="p-2 bg-brand-100 rounded-xl">
-              <FileText size={20} className="text-brand-700" />
-            </span>
+            {projectId && (
+              <button onClick={() => router.push("/forms")} className="rounded-lg p-1.5 text-gray-400 hover:bg-gray-100 hover:text-gray-700" title="All forms" aria-label="All forms">
+                <ArrowLeft size={18} />
+              </button>
+            )}
             <div>
-              {projectId && projectName && (
-                <p className="text-xs text-gray-400 font-medium -mb-0.5">{projectName}</p>
-              )}
-              <h1 className="text-2xl font-bold text-gray-900">Forms</h1>
+              <p className="eyebrow">{projectId && projectName ? <>Project · {projectName}</> : "All projects"}</p>
+              <h1 className="mt-1 font-display text-[28px] font-bold text-gray-900">Forms</h1>
+              <p className="text-sm text-gray-500">Click a form to edit its questions. Phones only see published forms.</p>
             </div>
           </div>
-          {projectId && (
-            <button
-              onClick={() => setModalOpen(true)}
-              className="flex items-center gap-1.5 px-4 py-2 bg-brand-600 hover:bg-brand-700 text-white text-sm font-medium rounded-lg transition-colors"
-            >
-              <Plus size={15} strokeWidth={2.5} />
-              New Form
-            </button>
-          )}
+          <button onClick={() => setModalOpen(true)} className="btn-primary">
+            <Plus size={15} strokeWidth={2.5} /> New form
+          </button>
         </div>
+
+        {!projectId && projects.length > 1 && (
+          <div className="mb-5 flex flex-wrap gap-2">
+            <span className="chip bg-gray-900 text-white">All</span>
+            {projects.map((p) => (
+              <button key={p.id} onClick={() => router.push(`/forms?project_id=${p.id}`)} className="chip bg-white border border-gray-200 text-gray-700 hover:border-brand-400">
+                <FolderOpen size={12} /> {p.name}
+              </button>
+            ))}
+          </div>
+        )}
 
         {loading ? (
           <div className="flex justify-center py-16">
@@ -143,50 +153,52 @@ function FormsContent() {
         ) : forms.length === 0 ? (
           <div className="text-center py-20 text-gray-400">
             <FileText size={44} className="mx-auto mb-3 text-gray-300" />
-            <p className="text-base font-medium text-gray-500">No forms yet.</p>
-            {projectId && <p className="text-sm mt-1">Click &quot;New Form&quot; to create one.</p>}
+            <p className="text-base font-medium text-gray-600">No forms yet.</p>
+            <p className="text-sm mt-1">Start blank, or import one of the ready-made examples in the builder.</p>
+            <button onClick={() => setModalOpen(true)} className="btn-primary mt-4"><Plus size={15} /> Create a form</button>
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            {forms.map((form) => (
-              <div key={form.id} className="flex items-stretch group bg-white border border-gray-200 rounded-xl hover:border-brand-400 hover:shadow-md transition-all">
-                <button
-                  onClick={() => router.push(`/forms/${form.id}/builder`)}
-                  className="flex-1 text-left p-5 min-w-0"
-                >
-                  <div className="flex items-start justify-between gap-2 mb-2">
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <span className={`p-1.5 rounded-lg flex-shrink-0 ${form.is_published ? "bg-green-50" : "bg-brand-50"}`}>
-                        <FileText size={15} className={form.is_published ? "text-green-600" : "text-brand-600"} />
-                      </span>
-                      <h2 className="text-sm font-semibold text-gray-900 leading-snug truncate">{form.name}</h2>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+            {forms.map((form, i) => {
+              const st = stats[form.id];
+              return (
+                <div key={form.id} className="card card-hover rise group flex flex-col" style={{ ["--i" as string]: Math.min(i, 8) }}>
+                  <button onClick={() => router.push(`/forms/${form.id}/builder`)} className="flex-1 p-5 text-left">
+                    <div className="flex items-start gap-3">
+                      <span className={`tile h-10 w-10 ${form.is_published ? "tile-moss" : "tile-amber"}`}><FileText size={17} /></span>
+                      <div className="min-w-0 flex-1">
+                        <h2 className="text-[15px] font-bold leading-snug text-gray-900 line-clamp-2">{form.name}</h2>
+                        <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                          <span className={`chip ${form.is_published ? "bg-moss-50 text-moss-700" : "bg-brand-50 text-brand-800"}`}>
+                            {form.is_published ? "Live on phones" : "Draft"}
+                          </span>
+                          {form.version_num !== null && <span className="font-mono text-[11px] text-gray-400">v{form.version_num}</span>}
+                        </div>
+                      </div>
                     </div>
-                    <span className={`text-xs px-2 py-0.5 rounded-full font-medium flex-shrink-0 ${form.is_published ? "bg-green-100 text-green-700" : "bg-yellow-100 text-yellow-700"}`}>
-                      {form.is_published ? "Published" : "Draft"}
-                    </span>
-                  </div>
-                  {form.version_num !== null && (
-                    <p className="text-xs text-gray-400 pl-8">v{form.version_num}</p>
-                  )}
-                </button>
-                <button
-                  onClick={(e) => { e.stopPropagation(); router.push(`/submissions?form_id=${form.id}`); }}
-                  className="px-2.5 text-gray-300 hover:text-brand-500 hover:bg-brand-50 border-l border-gray-100 transition-colors flex-shrink-0 opacity-60 sm:opacity-0 sm:group-hover:opacity-100"
-                  title="View submissions"
-                >
-                  <Inbox size={14} />
-                </button>
-                {isAdmin && (
-                  <button
-                    onClick={() => { setDeleteTarget(form); setDeleteConfirm(""); }}
-                    className="px-3 text-gray-300 hover:text-red-500 hover:bg-red-50 rounded-r-xl border-l border-gray-100 transition-colors opacity-60 sm:opacity-0 sm:group-hover:opacity-100 flex-shrink-0"
-                    title="Delete form"
-                  >
-                    <Trash2 size={14} />
+                    <div className="mt-4 flex items-end justify-between">
+                      <div>
+                        <p className="num text-2xl text-gray-900">{st?.count ?? 0}</p>
+                        <p className="text-xs text-gray-500">{st?.count ? <>answers · last {new Date(st.last!).toLocaleDateString(undefined, { month: "short", day: "numeric" })}</> : "no answers yet"}</p>
+                      </div>
+                    </div>
                   </button>
-                )}
-              </div>
-            ))}
+                  <div className="flex items-center gap-1 border-t border-gray-100 px-3 py-2">
+                    <button onClick={() => router.push(`/forms/${form.id}/builder`)} className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-gray-700 hover:bg-gray-100">
+                      <PenLine size={13} /> Edit
+                    </button>
+                    <button onClick={() => router.push(`/submissions?form_id=${form.id}`)} className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-gray-700 hover:bg-gray-100">
+                      <Inbox size={13} /> Answers
+                    </button>
+                    {isAdmin && (
+                      <button onClick={() => { setDeleteTarget(form); setDeleteConfirm(""); }} className="ml-auto rounded-lg p-1.5 text-gray-400 hover:bg-red-50 hover:text-red-600" title="Delete form" aria-label={`Delete ${form.name}`}>
+                        <Trash2 size={14} />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
           </div>
         )}
       </main>
@@ -242,6 +254,18 @@ function FormsContent() {
               placeholder="e.g. Household Survey"
             />
           </div>
+          {!projectId && (
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Project</label>
+              {projects.length ? (
+                <select value={newProject} onChange={(e) => setNewProject(e.target.value)} className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm">
+                  {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                </select>
+              ) : (
+                <p className="text-sm text-gray-500">Create a project on the Dashboard first.</p>
+              )}
+            </div>
+          )}
           <div className="flex justify-end gap-3 pt-2">
             <button
               type="button"

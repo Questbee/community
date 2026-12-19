@@ -1,6 +1,6 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import get_current_user, get_device_auth
@@ -128,6 +128,7 @@ async def submit_bulk(
 
 
 
+@router.get("", include_in_schema=False)
 @router.get("/")
 async def list_submissions(
     form_id: str | None = None,
@@ -140,7 +141,7 @@ async def list_submissions(
     Submitter = aliased(User, name="submitter")
 
     q = (
-        select(Submission, Submitter.email.label("submitted_by_email"))
+        select(Submission, Submitter.email.label("submitted_by_email"), Form.id.label("form_id"), Form.name.label("form_name"))
         .join(FormVersion, Submission.form_version_id == FormVersion.id)
         .join(Form, FormVersion.form_id == Form.id)
         .join(Project, Form.project_id == Project.id)
@@ -164,9 +165,48 @@ async def list_submissions(
             "collected_at": sub.collected_at,
             "submitted_at": sub.submitted_at,
             "submitted_by_email": submitted_by_email,
+            "form_id": form_id,
+            "form_name": form_name,
         }
-        for sub, submitted_by_email in rows
+        for sub, submitted_by_email, form_id, form_name in rows
     ]
+
+
+@router.get("/summary")
+async def submissions_summary(
+    days: int = Query(14, ge=1, le=90),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Counts for the dashboard: totals, per form, and per day for the last `days` days (UTC)."""
+    scope = (
+        select(Submission.id, Submission.submitted_at, Form.id.label("form_id"))
+        .join(FormVersion, Submission.form_version_id == FormVersion.id)
+        .join(Form, FormVersion.form_id == Form.id)
+        .join(Project, Form.project_id == Project.id)
+        .where(Project.tenant_id == current_user.tenant_id)
+        .subquery()
+    )
+    per_form = (await db.execute(
+        select(scope.c.form_id, func.count(), func.max(scope.c.submitted_at)).group_by(scope.c.form_id)
+    )).all()
+
+    now = datetime.now(timezone.utc)
+    since = (now - timedelta(days=days - 1)).replace(hour=0, minute=0, second=0, microsecond=0)
+    day = func.date_trunc("day", func.timezone("UTC", scope.c.submitted_at))
+    per_day = dict((d.date().isoformat(), n) for d, n in (await db.execute(
+        select(day, func.count()).where(scope.c.submitted_at >= since).group_by(day)
+    )).all())
+
+    return {
+        "total": sum(n for _, n, _ in per_form),
+        "last_7_days": sum(n for d, n in per_day.items() if d >= (now - timedelta(days=6)).date().isoformat()),
+        "forms": [{"form_id": f, "count": n, "last_submitted_at": last} for f, n, last in per_form],
+        "by_day": [
+            {"date": (since + timedelta(days=i)).date().isoformat(), "count": per_day.get((since + timedelta(days=i)).date().isoformat(), 0)}
+            for i in range(days)
+        ],
+    }
 
 
 @router.get("/{submission_id}")

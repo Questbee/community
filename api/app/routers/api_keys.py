@@ -48,6 +48,7 @@ async def create_api_key(
     }
 
 
+@router.get("", include_in_schema=False)
 @router.get("/")
 async def list_api_keys(
     current_user: User = Depends(require_role("admin")),

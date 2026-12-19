@@ -143,22 +143,35 @@ def ensure_git():
 # ── Network ───────────────────────────────────────────────────────────────────
 
 def get_local_ips():
-    ips = set()
+    """This computer's network addresses, the one on the default route first.
+
+    Every 127.* address is dropped: Ubuntu maps the hostname to 127.0.1.1, which
+    looks real but no other device can open.
+    """
+    ips = []
     try:
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         s.settimeout(0)
         s.connect(("10.254.254.254", 1))
-        ips.add(s.getsockname()[0])
+        ips.append(s.getsockname()[0])
         s.close()
     except Exception:
         pass
     try:
         for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
-            ips.add(info[4][0])
+            if info[4][0] not in ips:
+                ips.append(info[4][0])
     except Exception:
         pass
-    ips.discard("127.0.0.1")
-    return sorted(ips)
+    return [ip for ip in ips if not ip.startswith("127.")]
+
+
+def _export_lan_ip():
+    """Pass this computer's network address to docker compose (startup links)."""
+    if not os.environ.get("HOST_LAN_IP"):
+        ips = get_local_ips()
+        if ips:
+            os.environ["HOST_LAN_IP"] = ips[0]
 
 # ── .env helpers ──────────────────────────────────────────────────────────────
 
@@ -223,6 +236,7 @@ def cmd_install():
     ok(".env saved.")
 
     step(3, "Starting Questbee…")
+    _export_lan_ip()
     run("docker compose up -d")
 
     print()
@@ -244,6 +258,7 @@ def cmd_install():
 
 def cmd_start():
     _check_installed()
+    _export_lan_ip()
     info("Starting Questbee…")
     run("docker compose up -d")
     ok("Questbee started.")
@@ -285,6 +300,7 @@ def cmd_update():
     run("docker compose build")
 
     step(4, "Restarting…")
+    _export_lan_ip()
     run("docker compose up -d")
 
     print()
@@ -345,9 +361,11 @@ def _check_installed():
 
 def _print_urls():
     ips = get_local_ips()
-    print("  " + cyan("http://localhost:3000"))
+    print()
+    print("  This computer:   " + cyan("http://localhost:3000"))
     if ips:
-        print("  " + cyan(f"http://{ips[0]}:3000"))
+        print("  On your network: " + cyan(f"http://{ips[0]}:3000") + dim("   (phones, tablets, other computers)"))
+    print()
 
 # ── Entry point ───────────────────────────────────────────────────────────────
 

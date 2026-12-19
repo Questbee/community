@@ -1,7 +1,29 @@
 import axios from "axios";
 
+/**
+ * Where the API lives. NEXT_PUBLIC_API_URL is fixed when the image is built, and
+ * its default ("localhost") only works on the server itself. When the dashboard
+ * is opened from another computer (http://192.168.1.20:3000), "localhost" would
+ * be *that* computer, so point at port 8000 on the address the page came from.
+ */
+export function resolveApiUrl(): string {
+  const configured = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000/api/v1";
+  if (typeof window === "undefined") return configured;
+  try {
+    const u = new URL(configured);
+    const local = (h: string) => h === "localhost" || h.startsWith("127.");
+    if (local(u.hostname) && !local(window.location.hostname)) {
+      u.hostname = window.location.hostname;
+      return u.toString().replace(/\/$/, "");
+    }
+  } catch {
+    // relative or odd value: use as given
+  }
+  return configured;
+}
+
 const api = axios.create({
-  baseURL: process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000/api/v1",
+  baseURL: resolveApiUrl(),
   withCredentials: true,
 });
 
@@ -59,8 +81,14 @@ api.interceptors.response.use(
   async (error) => {
     const originalRequest = error.config;
 
+    // A 401 from signing in or changing the password means "wrong password",
+    // not "session expired": let the page show its own message.
+    const url: string = originalRequest?.url ?? "";
+    const isCredentialCheck = /\/auth\/(login|change-password)/.test(url);
+
     if (
       error.response?.status === 401 &&
+      !isCredentialCheck &&
       !originalRequest._retry &&
       typeof window !== "undefined"
     ) {

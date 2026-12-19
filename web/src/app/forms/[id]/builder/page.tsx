@@ -501,7 +501,7 @@ export default function FormBuilderPage() {
 
   if (loading) {
     return (
-      <div className="flex min-h-screen bg-gray-50">
+      <div className="qb-shell">
         <NavSidebar />
         <main className="flex-1 flex items-center justify-center">
           <Spinner />
