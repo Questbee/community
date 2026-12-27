@@ -3,14 +3,29 @@ import subprocess
 import time
 
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from app.config import settings
 from app.db import AsyncSessionLocal
-from app.routers import auth, export, forms, health, media, mobile, projects
+from app.routers import (
+    analysis,
+    api_keys,
+    auth,
+    export,
+    forms,
+    headless,
+    health,
+    media,
+    mobile,
+    projects,
+    public,
+    studies,
+    submissions,
+    users,
+    webhooks,
+)
 from app.routers import settings as settings_router
-from app.routers import submissions, users, api_keys, headless, webhooks
 
 logging.basicConfig(
     level=logging.INFO,
@@ -20,7 +35,7 @@ logger = logging.getLogger("questbee")
 
 app = FastAPI(
     title="Questbee API",
-    version="1.1.0",
+    version="2.0.0",
     docs_url="/docs" if not settings.mcp_enabled else None,
     redoc_url=None,
 )
@@ -35,6 +50,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["Content-Disposition"],
 )
 
 
@@ -69,6 +85,9 @@ api_v1.include_router(forms.router, prefix="/forms", tags=["forms"])
 api_v1.include_router(mobile.router, prefix="/mobile", tags=["mobile"])
 api_v1.include_router(export.router, prefix="/submissions/export", tags=["export"])
 api_v1.include_router(submissions.router, prefix="/submissions", tags=["submissions"])
+api_v1.include_router(analysis.router, tags=["review and results"])
+api_v1.include_router(studies.router, tags=["studies"])
+api_v1.include_router(public.router, prefix="/public", tags=["public"])
 api_v1.include_router(users.router, prefix="/users", tags=["users"])
 api_v1.include_router(settings_router.router, prefix="/settings", tags=["settings"])
 api_v1.include_router(api_keys.router, prefix="/api-keys", tags=["api-keys"])
@@ -86,7 +105,8 @@ async def startup():
         subprocess.run(["alembic", "upgrade", "head"], check=True, cwd="/app", capture_output=True)
         logger.info("Migrations applied")
     except Exception as e:
-        logger.warning("Migration warning: %s", e)
+        # Say why: a half-migrated database fails later in ways that are hard to trace back.
+        logger.error("Migrations failed: %s\n%s", e, (getattr(e, "stderr", b"") or b"").decode(errors="replace")[-3000:])
     # Seed admin user
     async with AsyncSessionLocal() as db:
         from app.seed import seed_admin

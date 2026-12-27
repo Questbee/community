@@ -28,6 +28,7 @@ jobs:
 
     env:
       DATABASE_URL: postgresql+asyncpg://questbee:testpassword@localhost/questbee_test
+      MEDIA_ROOT: /tmp/media
       SECRET_KEY: testsecretkey1234567890abcdef1234567890
       ADMIN_EMAIL: admin@test.local
       ADMIN_PASSWORD: testpassword
@@ -68,6 +69,14 @@ jobs:
       - name: Install dependencies
         working-directory: web
         run: npm ci
+
+      - name: Lint and types
+        working-directory: web
+        run: npm run lint && npm run typecheck
+
+      - name: Tests
+        working-directory: web
+        run: npm test
 
       - name: Build
         working-directory: web

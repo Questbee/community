@@ -1,0 +1,20 @@
+cff-version: 1.2.0
+message: "If you use Questbee in your research, please cite it."
+type: software
+title: "Questbee: offline field data collection, from the field to the paper"
+abstract: "A self-hosted, open-source platform to collect research data offline, review and correct it with a trail, and export documented, reusable datasets."
+authors:
+  - family-names: Navas
+    given-names: Mario
+version: 2.0.0
+date-released: 2026-12-27
+license: MIT
+repository-code: "https://github.com/Questbee/community"
+url: "https://questbee.github.io/page/"
+keywords:
+  - field data collection
+  - offline
+  - research data management
+  - FAIR data
+  - citizen science
+  - XLSForm

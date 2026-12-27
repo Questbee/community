@@ -12,3 +12,4 @@ class ProjectOut(BaseModel):
     name: str
     description: str | None
     tenant_id: str
+    public_slug: str | None = None

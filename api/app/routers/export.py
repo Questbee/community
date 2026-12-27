@@ -7,6 +7,7 @@ Formats:
   GET /gpx       — GPX tracks for all route fields
   GET /media     — ZIP containing all uploaded media files + index.csv
   GET /package   — full ZIP: CSV + repeat CSVs + GeoJSON + GPX + media
+  GET /research  — research package: data + codebook + analysis scripts + citation
 
 Query parameters (all endpoints):
   form_id   required  — which form to export
@@ -19,19 +20,24 @@ import csv
 import io
 import json
 import os
+import re
+import unicodedata
 import zipfile
-from datetime import date, datetime
+from datetime import date, datetime, time, timedelta, timezone
 from html import escape as _xml_escape
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.access import STAFF, emails_of, form_of, form_submissions, media_index, published_versions
 from app.auth import get_current_user
 from app.db import get_db
-from app.models.core import Form, FormVersion, MediaFile, Project, Submission, User
+from app.models.core import FormVersion, MediaFile, Submission, SubmissionEdit, User
+from app.science.package import Dataset, safe_cell
+from app.science.schema import answers, merge_versions, split_other
 
 router = APIRouter()
 
@@ -106,6 +112,18 @@ def _build_col_map(fields: list) -> tuple[list[str], dict[str, list[str]]]:
     return all_cols, col_map
 
 
+def _anywhere(data: dict, fid: str):
+    """The answer to a question, at the top level or inside any group."""
+    if fid in data:
+        return data[fid]
+    for v in data.values():
+        if isinstance(v, dict):
+            found = _anywhere(v, fid)
+            if found is not None:
+                return found
+    return None
+
+
 def _points_to_wkt(points: list) -> str:
     if not isinstance(points, list) or len(points) < 2:
         return ""
@@ -153,11 +171,7 @@ def _cell_values(
         return {col_names[0]: val}
 
     if ftype == "select_one_other":
-        if isinstance(raw, dict):
-            return dict(zip(col_names, [
-                raw.get("selection", ""), raw.get("other_text", ""),
-            ]))
-        return dict(zip(col_names, [raw or "", ""]))
+        return dict(zip(col_names, split_other(raw)))
 
     if ftype == "repeat":
         return {col_names[0]: len(raw) if isinstance(raw, list) else ""}
@@ -183,10 +197,12 @@ def _build_main_csv(
     submissions: list,
     media_index: dict,
     user_emails: dict,
+    versions: dict | None = None,
 ) -> str:
+    """`versions` maps form_version_id to (version_num, fields) so each record is read with the form it was filled in."""
     flat = _flatten(fields)
     all_cols, col_map = _build_col_map(fields)
-    meta = ["submission_id", "submitted_by", "collected_at", "submitted_at", "form_version"]
+    meta = ["submission_id", "submitted_by", "collected_at", "submitted_at", "form_version", "review_status"]
     fieldnames = meta + all_cols
 
     out = io.StringIO()
@@ -194,14 +210,16 @@ def _build_main_csv(
     writer.writeheader()
 
     for sub in submissions:
+        num, own_fields = (versions or {}).get(sub.form_version_id, ("", fields))
         row: dict = {
             "submission_id": sub.id,
             "submitted_by": user_emails.get(sub.user_id or "", ""),
             "collected_at": sub.collected_at.isoformat() if sub.collected_at else "",
             "submitted_at": sub.submitted_at.isoformat(),
-            "form_version": "",
+            "form_version": num,
+            "review_status": sub.review_status,
         }
-        data = sub.data_json or {}
+        data = answers(own_fields, sub.data_json or {})
         for f in flat:
             fid = f["id"]
             ftype = f.get("type", "")
@@ -209,7 +227,7 @@ def _build_main_csv(
             if not cols:
                 continue
             row.update(_cell_values(ftype, cols, data.get(fid), media_index.get((sub.id, fid), [])))
-        writer.writerow(row)
+        writer.writerow({k: safe_cell(v) for k, v in row.items()})
 
     return out.getvalue()
 
@@ -226,13 +244,14 @@ def _build_repeat_csv(repeat_field: dict, submissions: list) -> str:
     writer.writeheader()
 
     for sub in submissions:
-        instances = (sub.data_json or {}).get(repeat_field["id"])
+        instances = _anywhere(sub.data_json or {}, repeat_field["id"])
         if not isinstance(instances, list):
             continue
         for idx, instance in enumerate(instances):
             if not isinstance(instance, dict):
                 continue
             row: dict = {"submission_id": sub.id, "repeat_index": idx}
+            instance = answers(child_fields, instance)
             for f in flat_children:
                 fid = f["id"]
                 ftype = f.get("type", "")
@@ -240,7 +259,7 @@ def _build_repeat_csv(repeat_field: dict, submissions: list) -> str:
                 if not cols:
                     continue
                 row.update(_cell_values(ftype, cols, instance.get(fid), []))
-            writer.writerow(row)
+            writer.writerow({k: safe_cell(v) for k, v in row.items()})
 
     return out.getvalue()
 
@@ -261,7 +280,7 @@ def _build_geojson(fields: list, submissions: list) -> str:
         for f in loc_fields:
             fid = f["id"]
             ftype = f.get("type", "")
-            raw = data.get(fid)
+            raw = _anywhere(data, fid)
             if not raw:
                 continue
             feat = _make_feature(fid, f.get("label", fid), ftype, raw, sub)
@@ -347,7 +366,7 @@ def _build_gpx(fields: list, submissions: list) -> str:
         data = sub.data_json or {}
         for f in route_fields:
             fid = f["id"]
-            raw = data.get(fid)
+            raw = _anywhere(data, fid)
             if not isinstance(raw, dict):
                 continue
             pts = raw.get("points", [])
@@ -457,7 +476,7 @@ def _build_readme(form_name: str, fields: list, export_date: str, count: int) ->
         f"Form        : {form_name}",
         f"Exported    : {export_date}",
         f"Submissions : {count}",
-        f"Coordinates : WGS 84 (EPSG:4326)",
+        "Coordinates : WGS 84 (EPSG:4326)",
         "",
         "Files in this package",
         "---------------------",
@@ -492,21 +511,41 @@ def _build_readme(form_name: str, fields: list, export_date: str, count: int) ->
 # Async query helpers
 # ---------------------------------------------------------------------------
 
-async def _get_form(form_id: str, tenant_id: str, db) -> tuple:
-    result = await db.execute(
-        select(Form).join(Project, Form.project_id == Project.id)
-        .where(Form.id == form_id, Project.tenant_id == tenant_id)
-    )
-    form = result.scalar_one_or_none()
-    if not form:
-        raise HTTPException(status_code=404, detail="Form not found")
-    fields: list = []
-    if form.current_version_id:
-        vr = await db.execute(select(FormVersion).where(FormVersion.id == form.current_version_id))
-        ver = vr.scalar_one_or_none()
-        if ver:
-            fields = ver.schema_json.get("fields", [])
-    return form, fields
+async def _get_form(form_id: str, user: User, db) -> tuple:
+    """(form, every question ever asked, {version id: (number, fields)})"""
+    if user.role not in STAFF:
+        raise HTTPException(status_code=403, detail="Only managers and admins can export data")
+    form, _ = await form_of(form_id, user.tenant_id, db)
+    versions = await published_versions(form_id, db)
+    own = {v.id: (v.version_num, v.schema_json.get("fields", [])) for v in versions}
+    fields = [{**q.spec, "label": q.label} for q in merge_versions(list(own.values()))]
+    return form, fields, own
+
+
+async def build_dataset(form, project, db, share: bool = False, places: int = 2, where=()) -> Dataset:
+    versions = await published_versions(form.id, db)
+    subs = await form_submissions(form.id, db, *where)
+    emails = {} if share else await emails_of({s.user_id for s in subs}, db)
+    media = [] if share else [m for files in (await media_index(form.id, db)).values() for m in files]
+    kept = {s.id for s in subs}
+    edits = (await db.execute(
+        select(SubmissionEdit).join(Submission, SubmissionEdit.submission_id == Submission.id)
+        .join(FormVersion, Submission.form_version_id == FormVersion.id)
+        .where(FormVersion.form_id == form.id).order_by(SubmissionEdit.created_at))).scalars().all()
+    study = {**(project.study_json or {})}
+    return Dataset(form.name, study, versions, subs, emails, [m for m in media if m.submission_id in kept],
+                   list(edits), share=share, places=places)
+
+
+def _between(from_date, to_date) -> list:
+    """Whole days in UTC, both ends included."""
+    when = func.coalesce(Submission.collected_at, Submission.submitted_at)
+    out = []
+    if from_date:
+        out.append(when >= datetime.combine(from_date, time.min, timezone.utc))
+    if to_date:
+        out.append(when < datetime.combine(to_date + timedelta(days=1), time.min, timezone.utc))
+    return out
 
 
 async def _get_submissions(form_id: str, db, from_date=None, to_date=None) -> list:
@@ -516,10 +555,8 @@ async def _get_submissions(form_id: str, db, from_date=None, to_date=None) -> li
         .where(FormVersion.form_id == form_id)
         .order_by(Submission.submitted_at)
     )
-    if from_date:
-        stmt = stmt.where(Submission.collected_at >= from_date)
-    if to_date:
-        stmt = stmt.where(Submission.collected_at <= to_date)
+    for cond in _between(from_date, to_date):
+        stmt = stmt.where(cond)
     return (await db.execute(stmt)).scalars().all()
 
 
@@ -602,7 +639,9 @@ def _zip_package(
 # ---------------------------------------------------------------------------
 
 def _slug(name: str) -> str:
-    return name.lower().replace(" ", "_")[:40]
+    # Ends up in an HTTP header, which only carries plain ASCII.
+    plain = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode()
+    return re.sub(r"[^a-z0-9]+", "_", plain.lower()).strip("_")[:40] or "form"
 
 
 def _stream(data: bytes, media_type: str, filename: str) -> StreamingResponse:
@@ -621,11 +660,11 @@ async def export_csv(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    form, fields = await _get_form(form_id, current_user.tenant_id, db)
+    form, fields, own = await _get_form(form_id, current_user, db)
     subs = await _get_submissions(form_id, db, from_date, to_date)
     media_idx, _ = await _get_media([s.id for s in subs], db)
     emails = await _get_emails({s.user_id for s in subs if s.user_id}, db)
-    csv_str = _build_main_csv(fields, subs, media_idx, emails)
+    csv_str = _build_main_csv(fields, subs, media_idx, emails, own)
     return _stream(csv_str.encode(), "text/csv", f"{_slug(form.name)}_submissions.csv")
 
 
@@ -637,7 +676,7 @@ async def export_geojson(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    form, fields = await _get_form(form_id, current_user.tenant_id, db)
+    form, fields, own = await _get_form(form_id, current_user, db)
     subs = await _get_submissions(form_id, db, from_date, to_date)
     geojson_str = _build_geojson(fields, subs)
     return _stream(
@@ -654,7 +693,7 @@ async def export_gpx(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    form, fields = await _get_form(form_id, current_user.tenant_id, db)
+    form, fields, own = await _get_form(form_id, current_user, db)
     subs = await _get_submissions(form_id, db, from_date, to_date)
     gpx_str = _build_gpx(fields, subs)
     return _stream(gpx_str.encode(), "application/gpx+xml", f"{_slug(form.name)}_routes.gpx")
@@ -668,7 +707,7 @@ async def export_media(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    form, fields = await _get_form(form_id, current_user.tenant_id, db)
+    form, fields, own = await _get_form(form_id, current_user, db)
     subs = await _get_submissions(form_id, db, from_date, to_date)
     _, all_files = await _get_media([s.id for s in subs], db)
     label_map = {f["id"]: f.get("label", f["id"]) for f in _flatten(fields)}
@@ -685,7 +724,7 @@ async def export_package(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    form, fields = await _get_form(form_id, current_user.tenant_id, db)
+    form, fields, own = await _get_form(form_id, current_user, db)
     subs = await _get_submissions(form_id, db, from_date, to_date)
     sub_ids = [s.id for s in subs]
     media_idx, all_files = await _get_media(sub_ids, db)
@@ -697,9 +736,9 @@ async def export_package(
     has_loc = any(f.get("type") in _LOCATION for f in flat)
     has_route = any(f.get("type") == "route" for f in flat)
     slug = _slug(form.name)
-    export_date = datetime.utcnow().strftime("%Y-%m-%d")
+    export_date = datetime.now(timezone.utc).strftime("%Y-%m-%d")
 
-    main_csv = _build_main_csv(fields, subs, media_idx, emails)
+    main_csv = _build_main_csv(fields, subs, media_idx, emails, own)
     repeat_csvs = {
         f"{slug}_{rf['id']}.csv": _build_repeat_csv(rf, subs)
         for rf in repeat_fields
@@ -715,3 +754,31 @@ async def export_package(
         all_files, index_csv, readme, MEDIA_ROOT,
     )
     return _stream(zip_bytes, "application/zip", f"{slug}_export_{export_date}.zip")
+
+
+@router.get("/research")
+async def export_research(
+    form_id: str = Query(...),
+    share: bool = Query(False, description="Prepare it for people outside the team: no personal data, rounded positions"),
+    places: int = Query(2, ge=0, le=4, description="Decimals kept in shared positions; 2 is about 1 km"),
+    media: bool = Query(True, description="Include photos and files (never in a shared package)"),
+    from_date: Optional[date] = Query(None, alias="from"),
+    to_date: Optional[date] = Query(None, alias="to"),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    if current_user.role not in STAFF:
+        raise HTTPException(status_code=403, detail="Only managers and admins can export data")
+    form, project = await form_of(form_id, current_user.tenant_id, db)
+    data = await build_dataset(form, project, db, share, places, _between(from_date, to_date))
+
+    def read(mf):
+        path = os.path.join(MEDIA_ROOT, mf.storage_path)
+        if not os.path.exists(path):
+            return None
+        with open(path, "rb") as f:
+            return f.read()
+
+    content = await asyncio.to_thread(data.zip, read if media else None)
+    day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    return _stream(content, "application/zip", f"{_slug(form.name)}_{'shareable' if share else 'research'}_{day}.zip")

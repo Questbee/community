@@ -1,0 +1,30 @@
+name: Propose a form template
+description: A protocol other researchers could start from
+title: "Template: "
+labels: ["template"]
+body:
+  - type: input
+    id: field
+    attributes:
+      label: Field of research
+    validations:
+      required: true
+  - type: textarea
+    id: protocol
+    attributes:
+      label: The protocol
+      description: What is recorded, in what order, in which units. A link to a published method is ideal.
+    validations:
+      required: true
+  - type: textarea
+    id: form
+    attributes:
+      label: Your form, if you have one
+      description: Attach the JSON or XLSForm file (zip it first).
+  - type: checkboxes
+    id: licence
+    attributes:
+      label: Licence
+      options:
+        - label: I can share this, and it may be included in Questbee under the MIT licence
+          required: true

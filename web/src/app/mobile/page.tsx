@@ -87,7 +87,7 @@ export default function MobilePage() {
         // (not localhost), that address is the one phones can reach too.
         const host = window.location.hostname;
         const reachable = host && !/^(localhost|127\.)/.test(host);
-        setUrlInput(url || (reachable ? buildApiUrl(`${window.location.protocol}//${host}`) : ""));
+        setUrlInput(url || (reachable ? (window.location.port ? buildApiUrl(`${window.location.protocol}//${host}`) : window.location.origin) : ""));
       })
       .catch(() => {});
     loadDevices();

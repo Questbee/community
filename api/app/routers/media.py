@@ -10,6 +10,7 @@ this API so they remain protected behind authentication.
 """
 import mimetypes
 import os
+import re
 import uuid
 
 import aiofiles
@@ -21,12 +22,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth import get_current_user, get_device_auth
 from app.config import settings
 from app.db import get_db
-from app.models.core import MediaFile, Submission, FormVersion, Form as FormModel, Project, User
+from app.models.core import Form as FormModel
+from app.models.core import FormVersion, MediaFile, Project, Submission, User
 
 router = APIRouter()
 
 MEDIA_ROOT = os.environ.get("MEDIA_ROOT", "/media")
-MAX_UPLOAD_BYTES = 50 * 1024 * 1024  # 50 MB hard cap
+MAX_UPLOAD_BYTES = settings.max_upload_mb * 1024 * 1024
 
 
 def _safe_filename(name: str) -> str:
@@ -61,19 +63,57 @@ async def upload_media(
     if not row:
         raise HTTPException(status_code=404, detail="Submission not found")
 
-    submission = row[0]
-    tenant_id = device_auth.tenant_id
+    return await store_media(submission_id, device_auth.tenant_id, field_name, file, db)
 
-    # Size limit
-    content = await file.read()
+
+@router.post("/attach", status_code=201)
+async def attach_media(
+    submission_id: str = Form(...),
+    field_name: str = Form(...),
+    file: UploadFile = File(...),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """A photo or file for answers this person just sent from the web form."""
+    row = (await db.execute(
+        select(Submission.id).join(FormVersion, Submission.form_version_id == FormVersion.id)
+        .join(FormModel, FormVersion.form_id == FormModel.id).join(Project, FormModel.project_id == Project.id)
+        .where(Submission.id == submission_id, Submission.user_id == user.id, Project.tenant_id == user.tenant_id)
+    )).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Submission not found")
+    return await store_media(submission_id, user.tenant_id, field_name, file, db)
+
+
+async def _holds(rel_path: str, content: bytes) -> bool:
+    try:
+        async with aiofiles.open(os.path.join(MEDIA_ROOT, rel_path), "rb") as f:
+            return await f.read() == content
+    except OSError:
+        return False
+
+
+async def store_media(submission_id: str, tenant_id: str, field_name: str, file: UploadFile, db: AsyncSession) -> dict:
+    content = await file.read(MAX_UPLOAD_BYTES + 1)
     if len(content) > MAX_UPLOAD_BYTES:
         raise HTTPException(status_code=413, detail=f"File exceeds maximum size of {MAX_UPLOAD_BYTES // (1024*1024)} MB")
 
     # Determine MIME type
     mime = file.content_type or mimetypes.guess_type(file.filename or "")[0] or "application/octet-stream"
 
-    # Build storage path
-    safe_name = _safe_filename(file.filename or f"upload_{uuid.uuid4().hex[:8]}")
+    # Build storage path. The field name comes from the device, so it can't be allowed
+    # to climb out of the media folder; the prefix keeps two "photo.jpg" apart.
+    if not re.fullmatch(r"\w[\w-]{0,200}", field_name):
+        raise HTTPException(status_code=422, detail="Invalid field name")
+    original = _safe_filename(file.filename or "upload")[-100:]
+    # A phone that lost our reply sends the same file again: one copy is enough.
+    same = (await db.execute(select(MediaFile).where(
+        MediaFile.submission_id == submission_id, MediaFile.field_name == field_name, MediaFile.size_bytes == len(content),
+    ))).scalars().all()
+    for m in same:
+        if os.path.basename(m.storage_path)[9:] == original and await _holds(m.storage_path, content):
+            return {"id": m.id, "storage_path": m.storage_path, "mime_type": m.mime_type, "size_bytes": m.size_bytes}
+    safe_name = f"{uuid.uuid4().hex[:8]}_{original}"
     rel_path = os.path.join(tenant_id, submission_id, field_name, safe_name)
     abs_path = os.path.join(MEDIA_ROOT, rel_path)
 

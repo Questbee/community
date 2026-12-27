@@ -6,8 +6,7 @@ class Settings(BaseSettings):
     secret_key: str
     media_root: str = "/data/media"
     allowed_origins: str = "http://localhost:3000"
-    max_upload_mb: int = 20
-    sync_batch_size: int = 100
+    max_upload_mb: int = 50
     mcp_enabled: bool = False
     admin_email: str = "admin@questbee.local"
     admin_password: str = "changeme"

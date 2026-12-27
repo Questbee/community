@@ -3,16 +3,19 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { LayoutDashboard, FileText, Inbox, Users, Key, Settings, LogOut, Smartphone, Menu, X } from "lucide-react";
+import { LayoutDashboard, FileText, Inbox, Users, Key, Settings, LogOut, Smartphone, Menu, X, FlaskConical } from "lucide-react";
+import { EXTRA_LINKS } from "@/components/Extensions";
 import api, { clearAuthCookies } from "@/lib/api";
 
 const NAV_LINKS = [
   { href: "/dashboard",   label: "Dashboard",   icon: LayoutDashboard },
+  { href: "/studies",     label: "Studies",     icon: FlaskConical },
   { href: "/forms",       label: "Forms",       icon: FileText },
   { href: "/submissions", label: "Submissions", icon: Inbox },
   { href: "/mobile",      label: "Mobile App",  icon: Smartphone },
   { href: "/users",       label: "Users",       icon: Users },
   { href: "/api-keys",    label: "API Keys",    icon: Key },
+  ...EXTRA_LINKS,
   { href: "/settings",    label: "Settings",    icon: Settings },
 ];
 
@@ -107,7 +110,7 @@ export default function NavSidebar() {
       <aside className="stage hidden md:flex w-60 flex-shrink-0 flex-col min-h-screen sticky top-0 h-screen">
         <div className="px-5 pt-5 pb-3">
           <Brand />
-          <p className="mt-1.5 pl-[44px] text-[11px] font-medium text-moss-100/50">Field data, offline-first</p>
+          <p className="mt-1.5 pl-[44px] text-[11px] font-medium text-moss-100/50">From the field to the paper</p>
         </div>
         {nav}
         {footer}

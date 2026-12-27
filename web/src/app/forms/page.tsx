@@ -2,9 +2,10 @@
 
 import { useCallback, useEffect, useState, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { FileText, Plus, ArrowLeft, Trash2, Inbox, PenLine, FolderOpen } from "lucide-react";
+import { FileText, Plus, ArrowLeft, Trash2, Inbox, PenLine, FolderOpen, BarChart3, ClipboardPen } from "lucide-react";
 import NavSidebar from "@/components/NavSidebar";
 import Modal from "@/components/Modal";
+import NewForm from "@/components/NewForm";
 import Spinner from "@/components/Spinner";
 import { useToast } from "@/components/Toast";
 import api from "@/lib/api";
@@ -16,6 +17,7 @@ interface Form {
   current_version_id: string | null;
   is_published: boolean;
   version_num: number | null;
+  is_public?: boolean;
 }
 
 function FormsContent() {
@@ -29,14 +31,11 @@ function FormsContent() {
   const [error, setError] = useState<string | null>(null);
   const [projectName, setProjectName] = useState<string | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
-  const [newName, setNewName] = useState("");
-  const [creating, setCreating] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Form | null>(null);
   const [deleteConfirm, setDeleteConfirm] = useState("");
   const [deleting, setDeleting] = useState(false);
   const [projects, setProjects] = useState<{ id: string; name: string }[]>([]);
-  const [newProject, setNewProject] = useState<string>("");
   const [stats, setStats] = useState<Record<string, { count: number; last: string | null }>>({});
 
   const loadForms = useCallback(async () => {
@@ -61,7 +60,6 @@ function FormsContent() {
         setProjects(res.data);
         const p = res.data.find((proj: { id: string; name: string }) => proj.id === projectId);
         if (p) setProjectName(p.name);
-        setNewProject(projectId ?? res.data[0]?.id ?? "");
       })
       .catch(() => {});
     api.get("/submissions/summary")
@@ -86,27 +84,6 @@ function FormsContent() {
       // keep modal open
     } finally {
       setDeleting(false);
-    }
-  }
-
-  async function handleCreateForm(e: React.FormEvent) {
-    e.preventDefault();
-    const target = projectId ?? newProject;
-    if (!target) return;
-    setCreating(true);
-    try {
-      const res = await api.post("/forms", {
-        project_id: target,
-        name: newName,
-        schema_json: { version: 1, title: newName, fields: [] },
-      });
-      setModalOpen(false);
-      setNewName("");
-      router.push(`/forms/${res.data.id}/builder`);
-    } catch {
-      // keep modal open
-    } finally {
-      setCreating(false);
     }
   }
 
@@ -154,7 +131,7 @@ function FormsContent() {
           <div className="text-center py-20 text-gray-400">
             <FileText size={44} className="mx-auto mb-3 text-gray-300" />
             <p className="text-base font-medium text-gray-600">No forms yet.</p>
-            <p className="text-sm mt-1">Start blank, or import one of the ready-made examples in the builder.</p>
+            <p className="text-sm mt-1">Start from a template, bring one from KoboToolbox or ODK, or build your own.</p>
             <button onClick={() => setModalOpen(true)} className="btn-primary mt-4"><Plus size={15} /> Create a form</button>
           </div>
         ) : (
@@ -172,6 +149,7 @@ function FormsContent() {
                           <span className={`chip ${form.is_published ? "bg-moss-50 text-moss-700" : "bg-brand-50 text-brand-800"}`}>
                             {form.is_published ? "Live on phones" : "Draft"}
                           </span>
+                          {form.is_public && <span className="chip bg-sky-50 text-sky-800">Public link</span>}
                           {form.version_num !== null && <span className="font-mono text-[11px] text-gray-400">v{form.version_num}</span>}
                         </div>
                       </div>
@@ -183,13 +161,15 @@ function FormsContent() {
                       </div>
                     </div>
                   </button>
-                  <div className="flex items-center gap-1 border-t border-gray-100 px-3 py-2">
-                    <button onClick={() => router.push(`/forms/${form.id}/builder`)} className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-gray-700 hover:bg-gray-100">
+                  <div className="flex flex-wrap items-center gap-0.5 border-t border-gray-100 px-2 py-2">
+                    <button onClick={() => router.push(`/forms/${form.id}/builder`)} className="flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-1.5 text-xs font-semibold text-gray-700 hover:bg-gray-100">
                       <PenLine size={13} /> Edit
                     </button>
-                    <button onClick={() => router.push(`/submissions?form_id=${form.id}`)} className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-gray-700 hover:bg-gray-100">
+                    <button onClick={() => router.push(`/submissions?form_id=${form.id}`)} className="flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-1.5 text-xs font-semibold text-gray-700 hover:bg-gray-100">
                       <Inbox size={13} /> Answers
                     </button>
+                    {form.is_published && <button onClick={() => router.push(`/forms/${form.id}/results`)} className="flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-1.5 text-xs font-semibold text-gray-700 hover:bg-gray-100"><BarChart3 size={13} /> Results</button>}
+                    {form.is_published && <button onClick={() => router.push(`/forms/${form.id}/fill`)} title="Fill it in here" className="flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-1.5 text-xs font-semibold text-gray-700 hover:bg-gray-100"><ClipboardPen size={13} /> Fill in</button>}
                     {isAdmin && (
                       <button onClick={() => { setDeleteTarget(form); setDeleteConfirm(""); }} className="ml-auto rounded-lg p-1.5 text-gray-400 hover:bg-red-50 hover:text-red-600" title="Delete form" aria-label={`Delete ${form.name}`}>
                         <Trash2 size={14} />
@@ -241,49 +221,7 @@ function FormsContent() {
         </div>
       </Modal>
 
-      <Modal open={modalOpen} onClose={() => setModalOpen(false)} title="New Form">
-        <form onSubmit={handleCreateForm} className="space-y-4">
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Form Name</label>
-            <input
-              type="text"
-              required
-              value={newName}
-              onChange={(e) => setNewName(e.target.value)}
-              className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
-              placeholder="e.g. Household Survey"
-            />
-          </div>
-          {!projectId && (
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Project</label>
-              {projects.length ? (
-                <select value={newProject} onChange={(e) => setNewProject(e.target.value)} className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm">
-                  {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-                </select>
-              ) : (
-                <p className="text-sm text-gray-500">Create a project on the Dashboard first.</p>
-              )}
-            </div>
-          )}
-          <div className="flex justify-end gap-3 pt-2">
-            <button
-              type="button"
-              onClick={() => setModalOpen(false)}
-              className="px-4 py-2 text-sm text-gray-600 hover:text-gray-900"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={creating}
-              className="px-4 py-2 bg-brand-600 hover:bg-brand-700 text-white text-sm font-medium rounded-lg disabled:opacity-50"
-            >
-              {creating ? "Creating…" : "Create"}
-            </button>
-          </div>
-        </form>
-      </Modal>
+      <NewForm open={modalOpen} onClose={() => setModalOpen(false)} projects={projects} projectId={projectId} />
     </div>
   );
 }

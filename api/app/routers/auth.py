@@ -1,25 +1,42 @@
 from datetime import datetime, timezone
-from fastapi import APIRouter, Depends, HTTPException, status
+
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.access import RateLimit, caller
 from app.auth import (
-    create_access_token, create_refresh_token, decode_token,
-    get_current_user, hash_password, verify_password,
+    create_access_token,
+    create_refresh_token,
+    decode_token,
+    get_current_user,
+    hash_password,
+    verify_password,
 )
 from app.db import get_db
 from app.models.core import User
-from app.schemas.auth import ChangePasswordRequest, LoginRequest, RefreshRequest, TokenResponse, UserOut
+from app.schemas.auth import (
+    ChangePasswordRequest,
+    LoginRequest,
+    RefreshRequest,
+    TokenResponse,
+    UserOut,
+)
 
 router = APIRouter()
+login_limit = RateLimit(10, 300, "Too many tries. Wait five minutes and try again.")
 
 
 @router.post("/login", response_model=TokenResponse)
-async def login(body: LoginRequest, db: AsyncSession = Depends(get_db)):
+async def login(request: Request, body: LoginRequest, db: AsyncSession = Depends(get_db)):
+    # Per address and account, so one person's typos don't lock out a shared office connection.
+    who = f"{caller(request)} {body.email.lower()}"
+    login_limit.check(who)
     result = await db.execute(select(User).where(User.email == body.email, User.is_active == True))
     user = result.scalar_one_or_none()
     if not user or not verify_password(body.password, user.password_hash):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials")
+    login_limit.forget(who)  # only wrong passwords count
     user.last_login = datetime.now(timezone.utc)
     await db.commit()
     token_data = {"sub": user.id, "tenant_id": user.tenant_id, "role": user.role}

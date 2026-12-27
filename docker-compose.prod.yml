@@ -1,7 +1,10 @@
 # Production overrides — use with: docker compose -f docker-compose.yml -f docker-compose.prod.yml up
 services:
   api:
-    ports: []          # Remove direct port exposure; use a reverse proxy
+    # Only this computer can reach it: the reverse proxy in front of it does the rest.
+    # (An empty list would not work: Compose adds lists together, and Docker's ports get past ufw.)
+    ports: !override
+      - "127.0.0.1:8000:8000"
     networks:
       - internal
       - external
@@ -9,7 +12,10 @@ services:
       DATABASE_URL: postgresql+asyncpg://questbee:${DB_PASSWORD}@db/questbee
       SECRET_KEY: ${SECRET_KEY}
       MEDIA_ROOT: /data/media
+      # Take each visitor's address from the proxy, so the limits on public forms are per person.
+      FORWARDED_ALLOW_IPS: "*"
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS}
 
   web:
-    ports: []          # Handled by reverse proxy
+    ports: !override
+      - "127.0.0.1:3000:3000"

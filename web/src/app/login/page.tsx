@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { ArrowRight } from "lucide-react";
+import { OtherSignIn } from "@/components/Extensions";
 import LoginStage from "@/components/LoginStage";
 import api, { setAuthCookies } from "@/lib/api";
 
@@ -23,6 +24,7 @@ export default function LoginPage() {
       const status = (err as { response?: { status?: number } })?.response?.status;
       if (status === 401) setError("That email and password don't match. Check them and try again.");
       else if (!status) setError(`Can't reach the Questbee server at ${api.defaults.baseURL}. Is it running?`);
+      else if (status === 429) setError("Too many tries. Wait five minutes and try again.");
       else setError("Something went wrong on the server. Try again in a moment.");
     } finally {
       setLoading(false);
@@ -61,6 +63,7 @@ export default function LoginPage() {
               {loading ? "Signing in…" : <>Sign in <ArrowRight size={16} /></>}
             </button>
           </form>
+          <OtherSignIn />
 
           <p className="mt-6 text-xs leading-relaxed text-gray-500">
             First time? Use the admin email and password you chose when installing. You&rsquo;ll be asked to set a new password.

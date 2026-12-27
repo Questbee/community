@@ -30,6 +30,7 @@ services:
       SECRET_KEY: ${SECRET_KEY}
       MEDIA_ROOT: /data/media
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:3000}
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-50}
       ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@questbee.local}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-changeme}
     volumes:
@@ -40,7 +41,7 @@ services:
     ports:
       - "8000:8000"
     healthcheck:
-      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v1/health')\""]
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health')\""]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -50,6 +51,9 @@ services:
     build:
       context: ./web
       dockerfile: Dockerfile
+      args:
+        # Read when the image is built. Only needed if the API has an address of its own.
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000/api/v1}
     restart: unless-stopped
     depends_on:
       api:
@@ -63,7 +67,7 @@ services:
     ports:
       - "3000:3000"
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost:3000/ || exit 1"]
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/ || exit 1"]
       interval: 30s
       timeout: 10s
       retries: 3

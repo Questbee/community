@@ -5,14 +5,17 @@ import axios from "axios";
  * its default ("localhost") only works on the server itself. When the dashboard
  * is opened from another computer (http://192.168.1.20:3000), "localhost" would
  * be *that* computer, so point at port 8000 on the address the page came from.
+ * An address with no port (https://study.example.org) means a reverse proxy is in
+ * front, and that serves the API under the same address.
  */
 export function resolveApiUrl(): string {
-  const configured = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000/api/v1";
+  const configured = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api/v1";
   if (typeof window === "undefined") return configured;
   try {
     const u = new URL(configured);
     const local = (h: string) => h === "localhost" || h.startsWith("127.");
     if (local(u.hostname) && !local(window.location.hostname)) {
+      if (!window.location.port) return `${window.location.origin}/api/v1`;
       u.hostname = window.location.hostname;
       return u.toString().replace(/\/$/, "");
     }
@@ -113,7 +116,7 @@ api.interceptors.response.use(
 
       try {
         const res = await axios.post(
-          `${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000/api/v1"}/auth/refresh`,
+          `${resolveApiUrl()}/auth/refresh`,
           { refresh_token: refreshToken }
         );
         const { access_token, refresh_token } = res.data;
@@ -134,5 +137,27 @@ api.interceptors.response.use(
     return Promise.reject(error);
   }
 );
+
+/** The server's own words for what went wrong, or a fallback. */
+export function errorText(e: unknown, fallback: string): string {
+  const err = e as { response?: { data?: { detail?: unknown } } };
+  if (!err?.response) return "Can't reach the server. Check that it's running and that you're on its network.";
+  const d = err.response.data?.detail;
+  if (typeof d === "string") return d;
+  if (Array.isArray(d)) return d.map((x) => (typeof x === "string" ? x : String(x?.msg ?? "").replace(/^Value error, /, ""))).filter(Boolean).join(" ") || fallback;
+  return fallback;
+}
+
+/** Download a file from the API, named by the server. */
+export async function download(path: string, fallbackName: string): Promise<void> {
+  const res = await api.get(path, { responseType: "blob" });
+  const name = /filename="([^"]+)"/.exec(res.headers["content-disposition"] ?? "")?.[1] ?? fallbackName;
+  const url = URL.createObjectURL(res.data);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
 
 export default api;

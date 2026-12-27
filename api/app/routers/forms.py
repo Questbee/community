@@ -1,21 +1,34 @@
 import os
+import re
 from datetime import datetime, timezone
+
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select, func, delete as sa_delete
+from sqlalchemy import delete as sa_delete
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import get_current_user, require_role
 from app.db import get_db
-from app.models.core import Form, FormVersion, MediaFile, Project, Submission, User, Webhook
+from app.models.core import (
+    Form,
+    FormVersion,
+    MediaFile,
+    Project,
+    Submission,
+    SubmissionEdit,
+    User,
+    Webhook,
+)
 from app.routers.media import MEDIA_ROOT
-from app.schemas.forms import FormCreate, FormOut, FormUpdate, FormVersionOut
+from app.schemas.forms import FormCreate, FormUpdate
+from app.science import expressions
 
 router = APIRouter()
 
 VALID_FIELD_TYPES = {
     # Phase 1 — basic inputs
     "text", "textarea", "number", "email", "phone",
-    "date", "time", "datetime",
+    "date", "time", "datetime", "timestamp",
     "select_one", "select_multiple", "select_one_other",
     "note", "divider",
     # Phase 2 — structure
@@ -55,6 +68,49 @@ def _validate_fields(fields: list, seen_ids: set[str], prefix: str, errors: list
                 _validate_fields(nested, seen_ids, f"{path}.fields", errors)
 
 
+def _validate_rules(fields: list, ids: set[str], errors: list) -> None:
+    """Rules that can't work, caught at publishing: in the field it would be too late."""
+    for f in fields:
+        name = f.get("label") or f.get("id")
+        for key, what in (("relevant", "the 'show when' rule"), ("expression", "the calculation")):
+            text = f.get(key)
+            if not text:
+                continue
+            why = expressions.problem(text)
+            if not why:
+                unknown = sorted(expressions.fields_used(text) - ids)
+                why = f"there is no question with the id '{unknown[0]}'" if unknown else None
+            if why:
+                errors.append(f"'{name}': {what} doesn't work: {why}.")
+        lo, hi = expressions.to_number(f.get("min")), expressions.to_number(f.get("max"))
+        if lo is not None and hi is not None and lo > hi:
+            errors.append(f"'{name}': the minimum is larger than the maximum.")
+        if f.get("pattern"):
+            try:
+                re.compile(f["pattern"])
+            except re.error:
+                errors.append(f"'{name}': the pattern isn't valid.")
+        values = [o.get("value") for o in f.get("options") or []]
+        if len(set(values)) < len(values):
+            errors.append(f"'{name}': two options are stored under the same code.")
+        _validate_rules(f.get("fields") or [], ids, errors)
+
+
+def validate_for_publishing(schema: dict) -> None:
+    validate_form_schema(schema)
+    ids: set[str] = set()
+
+    def collect(fields):
+        for f in fields:
+            ids.add(f["id"])
+            collect(f.get("fields") or [])
+    collect(schema["fields"])
+    errors: list[str] = []
+    _validate_rules(schema["fields"], ids, errors)
+    if errors:
+        raise HTTPException(status_code=422, detail=errors)
+
+
 def validate_form_schema(schema: dict) -> None:
     if not isinstance(schema.get("fields"), list):
         raise HTTPException(status_code=422, detail="schema.fields must be a list")
@@ -89,6 +145,7 @@ async def list_forms(
             "current_version_id": form.current_version_id,
             "is_published": version.published_at is not None if version else False,
             "has_draft": form.draft_version_id is not None,
+            "is_public": bool(form.public_token and (form.public_json or {}).get("open")),
             "version_num": version.version_num if version else None,
         })
     return result
@@ -97,7 +154,7 @@ async def list_forms(
 @router.post("/", status_code=201)
 async def create_form(
     body: FormCreate,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_role("admin", "manager")),
     db: AsyncSession = Depends(get_db),
 ):
     # Verify project belongs to tenant
@@ -107,6 +164,7 @@ async def create_form(
     schema = body.schema_json
     schema.setdefault("title", body.name)
     schema.setdefault("fields", [])
+    validate_form_schema(schema)
     form = Form(project_id=body.project_id, name=body.name)
     db.add(form)
     await db.flush()
@@ -159,6 +217,7 @@ async def get_form(
         "has_draft": has_draft,
         "version_num": active_version.version_num if active_version else None,
         "schema_json": active_version.schema_json if active_version else {"version": 1, "title": form.name, "fields": []},
+        "published_schema": published_version.schema_json if is_published and published_version else None,
     }
 
 
@@ -166,7 +225,7 @@ async def get_form(
 async def update_form(
     form_id: str,
     body: FormUpdate,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_role("admin", "manager")),
     db: AsyncSession = Depends(get_db),
 ):
     validate_form_schema(body.schema_json)
@@ -213,7 +272,7 @@ async def update_form(
 @router.post("/{form_id}/publish")
 async def publish_form(
     form_id: str,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_role("admin", "manager")),
     db: AsyncSession = Depends(get_db),
 ):
     result = await db.execute(
@@ -235,7 +294,7 @@ async def publish_form(
         draft = draft_res.scalar_one_or_none()
         if not draft:
             raise HTTPException(status_code=400, detail="Draft version not found")
-        validate_form_schema(draft.schema_json)
+        validate_for_publishing(draft.schema_json)
         draft.published_at = datetime.now(timezone.utc)
         form.current_version_id = draft.id
         form.draft_version_id = None
@@ -243,7 +302,7 @@ async def publish_form(
         return {"status": "published", "version_id": draft.id, "version_num": draft.version_num}
     elif _published_version and not _published_version.published_at:
         # Initial publish of a brand-new form.
-        validate_form_schema(_published_version.schema_json)
+        validate_for_publishing(_published_version.schema_json)
         _published_version.published_at = datetime.now(timezone.utc)
         await db.commit()
         return {"status": "published", "version_id": _published_version.id, "version_num": _published_version.version_num}
@@ -365,6 +424,8 @@ async def delete_form(
 
             # 3. Delete media_file rows
             await db.execute(sa_delete(MediaFile).where(MediaFile.submission_id.in_(submission_ids)))
+
+            await db.execute(sa_delete(SubmissionEdit).where(SubmissionEdit.submission_id.in_(submission_ids)))
 
             # 4. Delete submission rows
             await db.execute(sa_delete(Submission).where(Submission.id.in_(submission_ids)))

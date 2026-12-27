@@ -1,5 +1,6 @@
 import uuid
 from datetime import datetime
+from typing import Any
 
 from sqlalchemy import (
     BigInteger,
@@ -57,6 +58,10 @@ class Project(Base):
     tenant_id: Mapped[str] = mapped_column(UUID(as_uuid=False), ForeignKey("tenants.id"), nullable=False)
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Title, authors, ethics approval, licence…: see routers/studies.py for the shape.
+    study_json: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict, server_default="{}")
+    # Set while the study has a public page at /s/<slug>.
+    public_slug: Mapped[str | None] = mapped_column(String(100), unique=True, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     tenant: Mapped["Tenant"] = relationship("Tenant", back_populates="projects")
@@ -75,6 +80,9 @@ class Form(Base):
     # Points to the active unpublished draft, or NULL when there is no draft.
     # A draft can coexist alongside a published current_version_id.
     draft_version_id: Mapped[str | None] = mapped_column(UUID(as_uuid=False), nullable=True)
+    # Set once the form gets a public link (/p/<token>); public_json says whether it's open.
+    public_token: Mapped[str | None] = mapped_column(String(64), unique=True, nullable=True)
+    public_json: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict, server_default="{}")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     project: Mapped["Project"] = relationship("Project", back_populates="forms")
@@ -105,9 +113,29 @@ class Submission(Base):
     data_json: Mapped[dict] = mapped_column(JSONB, nullable=False)
     collected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     submitted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    source: Mapped[str | None] = mapped_column(String(20), nullable=True)  # phone | web | public | api
+    review_status: Mapped[str] = mapped_column(String(20), nullable=False, default="new", server_default="new")
+    review_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reviewed_by: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     form_version: Mapped["FormVersion"] = relationship("FormVersion", back_populates="submissions")
     media_files: Mapped[list["MediaFile"]] = relationship("MediaFile", back_populates="submission")
+
+
+class SubmissionEdit(Base):
+    """One corrected answer. The value as collected stays here for good."""
+    __tablename__ = "submission_edits"
+
+    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True, default=_uuid)
+    submission_id: Mapped[str] = mapped_column(UUID(as_uuid=False), ForeignKey("submissions.id"), nullable=False)
+    user_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    field_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    old_value: Mapped[Any | None] = mapped_column(JSONB, nullable=True)
+    new_value: Mapped[Any | None] = mapped_column(JSONB, nullable=True)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class Webhook(Base):

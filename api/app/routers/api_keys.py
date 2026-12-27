@@ -12,7 +12,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth import get_current_user, hash_token, require_role
+from app.auth import hash_token, require_role
 from app.db import get_db
 from app.models.core import ApiKey, User
 
@@ -30,7 +30,9 @@ async def create_api_key(
     current_user: User = Depends(require_role("admin")),
     db: AsyncSession = Depends(get_db),
 ):
-    """Create a new API key.  Returns the plain key — save it now, it won't be shown again."""
+    """Create a new API key. Scope `data:read` lets it download answers; without it, it can only send them.
+
+    Returns the plain key — save it now, it won't be shown again."""
     plain_key = secrets.token_urlsafe(32)
     api_key = ApiKey(
         tenant_id=current_user.tenant_id,

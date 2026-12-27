@@ -7,6 +7,7 @@ import Modal from "@/components/Modal";
 import Spinner from "@/components/Spinner";
 import { useToast } from "@/components/Toast";
 import api from "@/lib/api";
+import { copyText } from "@/lib/browser";
 
 interface ApiKey {
   id: string;
@@ -21,6 +22,9 @@ export default function ApiKeysPage() {
   const [keys, setKeys] = useState<ApiKey[]>([]);
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
+  const [choosing, setChoosing] = useState(false);
+  const [canSend, setCanSend] = useState(true);
+  const [canRead, setCanRead] = useState(false);
   const [newKey, setNewKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [revokeTarget, setRevokeTarget] = useState<ApiKey | null>(null);
@@ -46,10 +50,11 @@ export default function ApiKeysPage() {
   useEffect(() => { loadKeys(); }, []);
 
   async function handleCreate() {
+    setChoosing(false);
     setCreating(true);
     setNewKey(null);
     try {
-      const res = await api.post("/api-keys/", { scopes: [] });
+      const res = await api.post("/api-keys/", { scopes: [...(canSend ? ["headless:submit"] : []), ...(canRead ? ["data:read"] : [])] });
       setNewKey(res.data.key);
       toast("API key created.");
       await loadKeys();
@@ -88,13 +93,12 @@ export default function ApiKeysPage() {
             <div>
               <h1 className="text-2xl font-bold text-gray-900">API Keys</h1>
               <p className="text-sm text-gray-500 mt-1">
-                Submit form data from IoT devices or external systems via{" "}
-                <code className="font-mono text-xs bg-gray-100 px-1 py-0.5 rounded">POST /api/v1/headless/submit</code>.
+                For sensors and programs that send answers, and for R or Python scripts that read them.
               </p>
             </div>
           </div>
           <button
-            onClick={handleCreate}
+            onClick={() => setChoosing(true)}
             disabled={creating || !!error}
             className="flex items-center gap-1.5 px-4 py-2 bg-brand-600 hover:bg-brand-700 text-white text-sm font-medium rounded-lg disabled:opacity-50 transition-colors flex-shrink-0"
           >
@@ -120,7 +124,7 @@ export default function ApiKeysPage() {
                 {newKey}
               </code>
               <button
-                onClick={() => { navigator.clipboard.writeText(newKey); toast("Copied to clipboard."); }}
+                onClick={() => { copyText(newKey).then((ok) => toast(ok ? "Copied." : "Select the key and copy it by hand.")); }}
                 className="px-3 py-2 text-xs bg-amber-100 hover:bg-amber-200 text-amber-800 rounded font-medium transition-colors"
               >
                 Copy
@@ -154,13 +158,7 @@ export default function ApiKeysPage() {
                     Created {new Date(k.created_at).toLocaleDateString()}
                     {k.expires_at && ` · Expires ${new Date(k.expires_at).toLocaleDateString()}`}
                   </p>
-                  {k.scopes.length > 0 && (
-                    <div className="flex gap-1 mt-1">
-                      {k.scopes.map((s) => (
-                        <span key={s} className="text-xs px-1.5 py-0.5 bg-gray-100 text-gray-600 rounded">{s}</span>
-                      ))}
-                    </div>
-                  )}
+                  <p className="mt-1 text-xs text-gray-700">{[(!k.scopes.includes("data:read") || k.scopes.includes("headless:submit")) && "sends answers", k.scopes.includes("data:read") && "reads answers"].filter(Boolean).join(", ")}</p>
                 </div>
                 <div className="flex items-center gap-3">
                   {k.revoked ? (
@@ -191,6 +189,14 @@ export default function ApiKeysPage() {
           <p className="ml-4">-d {"'"}{"{"}&quot;form_id&quot;: &quot;...&quot;, &quot;data_json&quot;: {"{"}&quot;field_id&quot;: &quot;value&quot;{"}"}{"}"}{"'"}</p>
         </div>
       </main>
+
+      <Modal open={choosing} onClose={() => setChoosing(false)} title="New API key">
+        <div className="space-y-3">
+          <label className="flex gap-3 rounded-xl border border-gray-200 p-3 text-sm"><input type="checkbox" checked={canSend} onChange={(e) => setCanSend(e.target.checked)} /><span><strong>Send answers</strong><span className="block text-gray-600">For sensors, scripts and other systems.</span></span></label>
+          <label className="flex gap-3 rounded-xl border border-gray-200 p-3 text-sm"><input type="checkbox" checked={canRead} onChange={(e) => setCanRead(e.target.checked)} /><span><strong>Read answers</strong><span className="block text-gray-600">Whoever holds it can download every answer in your workspace, personal ones included.</span></span></label>
+          <button className="btn-primary" disabled={creating || (!canSend && !canRead)} onClick={handleCreate}>Create key</button>
+        </div>
+      </Modal>
 
       {/* Revoke confirmation modal */}
       <Modal

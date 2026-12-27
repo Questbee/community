@@ -1,0 +1,28 @@
+name: Tell us about your study
+description: What you study, and what helped or got in the way
+title: "Study: "
+labels: ["study"]
+body:
+  - type: markdown
+    attributes:
+      value: This page is public. Please leave out names of participants, exact places and anything confidential.
+  - type: textarea
+    id: study
+    attributes:
+      label: What do you study, and where?
+    validations:
+      required: true
+  - type: textarea
+    id: missing
+    attributes:
+      label: What was missing or got in the way?
+  - type: input
+    id: link
+    attributes:
+      label: A link to the study, paper or dataset
+  - type: checkboxes
+    id: list
+    attributes:
+      label: May we list it?
+      options:
+        - label: Yes, you can list this study on the Questbee website

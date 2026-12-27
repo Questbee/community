@@ -23,6 +23,8 @@ async def list_users(current_user: User = Depends(require_role("admin")), db: As
 
 @router.post("/", response_model=UserOut, status_code=201)
 async def create_user(body: UserCreate, current_user: User = Depends(require_role("admin")), db: AsyncSession = Depends(get_db)):
+    if len(body.password) < 8:
+        raise HTTPException(status_code=422, detail="Use a password of at least 8 characters")
     if body.role not in ("admin", "manager", "field_worker"):
         raise HTTPException(status_code=400, detail="Invalid role")
     existing = await db.execute(select(User).where(User.email == body.email))

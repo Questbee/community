@@ -5,14 +5,17 @@ import { CheckCircle2, XCircle, X } from "lucide-react";
 
 type ToastType = "success" | "error";
 
+export interface ToastAction { label: string; run: () => void }
+
 interface ToastItem {
   id: number;
   message: string;
   type: ToastType;
+  action?: ToastAction;
 }
 
 interface ToastContextValue {
-  toast: (message: string, type?: ToastType) => void;
+  toast: (message: string, type?: ToastType, action?: ToastAction) => void;
 }
 
 const ToastContext = createContext<ToastContextValue>({ toast: () => {} });
@@ -25,9 +28,9 @@ let _nextId = 0;
 
 function ToastCard({ item, onDismiss }: { item: ToastItem; onDismiss: (id: number) => void }) {
   useEffect(() => {
-    const t = setTimeout(() => onDismiss(item.id), 3500);
+    const t = setTimeout(() => onDismiss(item.id), item.action ? 8000 : item.type === "error" ? 7000 : 3500);
     return () => clearTimeout(t);
-  }, [item.id, onDismiss]);
+  }, [item, onDismiss]);
 
   return (
     <div
@@ -41,7 +44,8 @@ function ToastCard({ item, onDismiss }: { item: ToastItem; onDismiss: (id: numbe
         <XCircle size={16} className="text-red-500 flex-shrink-0" />
       )}
       <span className="flex-1">{item.message}</span>
-      <button onClick={() => onDismiss(item.id)} className="text-gray-400 hover:text-gray-600 ml-1">
+      {item.action && <button onClick={() => { item.action!.run(); onDismiss(item.id); }} className="font-bold text-gray-900 underline">{item.action.label}</button>}
+      <button aria-label="Dismiss" onClick={() => onDismiss(item.id)} className="text-gray-400 hover:text-gray-600 ml-1">
         <X size={14} />
       </button>
     </div>
@@ -51,9 +55,9 @@ function ToastCard({ item, onDismiss }: { item: ToastItem; onDismiss: (id: numbe
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
-  const toast = useCallback((message: string, type: ToastType = "success") => {
+  const toast = useCallback((message: string, type: ToastType = "success", action?: ToastAction) => {
     const id = _nextId++;
-    setToasts((prev) => [...prev, { id, message, type }]);
+    setToasts((prev) => [...prev, { id, message, type, action }]);
   }, []);
 
   const dismiss = useCallback((id: number) => {
@@ -63,7 +67,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <ToastContext.Provider value={{ toast }}>
       {children}
-      <div className="fixed bottom-4 right-4 z-[200] flex flex-col gap-2 pointer-events-none w-80 max-w-[calc(100vw-2rem)]">
+      <div aria-live="polite" className="fixed bottom-20 right-4 z-[200] flex flex-col gap-2 pointer-events-none w-80 max-w-[calc(100vw-2rem)]">
         {toasts.map((t) => (
           <div key={t.id} className="pointer-events-auto">
             <ToastCard item={t} onDismiss={dismiss} />

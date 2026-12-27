@@ -2,68 +2,23 @@
 
 import { useEffect, useState, useRef, useCallback } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { ArrowLeft, TriangleAlert, Upload, Download, Save, Send, CheckCircle2, PencilLine, Lock, ChevronUp, ChevronDown, X, Copy, Search, ChevronRight, Smartphone } from "lucide-react";
+import { ArrowLeft, TriangleAlert, Upload, Download, Save, Send, CheckCircle2, PencilLine, Lock, ChevronUp, ChevronDown, X, Copy, Search, ChevronRight, Smartphone, Play, FileSpreadsheet } from "lucide-react";
 import NavSidebar from "@/components/NavSidebar";
 import Spinner from "@/components/Spinner";
 import FieldIcon from "@/components/FieldIcon";
 import { useToast } from "@/components/Toast";
-import api from "@/lib/api";
+import api, { download, errorText } from "@/lib/api";
 import { evaluateRelevant } from "@/lib/relevant";
+import FormRunner from "@/components/FormRunner";
+import { LanguagesPanel, LimitsEditor, OptionsEditor, RuleCheck, RuleHelp, slug, TranslationsEditor } from "@/components/builder/Extras";
+import type { FormField as BaseField, FormSchema as BaseSchema } from "@/lib/form";
 
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
 
-interface FieldOption {
-  value: string;
-  label: string;
-}
-
-interface FormField {
-  id: string;
-  type: string;
-  label: string;
-  hint?: string;
-  required?: boolean;
-  relevant?: string;
-  read_only?: boolean;
-  default?: string;
-  options?: FieldOption[];
-  body?: string;
-  // calculated
-  expression?: string;
-  // group / repeat
-  fields?: FormField[];
-  collapsible?: boolean;
-  button_label?: string;
-  min_count?: number;
-  max_count?: number;
-  // select_one_other
-  other_text_label?: string;
-  // photo
-  max_photos?: number;
-  allow_gallery?: boolean;
-  // audio
-  max_duration_seconds?: number;
-  // file
-  allowed_types?: string;
-  // geopoint
-  auto_capture?: boolean;
-  // route
-  capture_interval_seconds?: number;
-  allow_pause?: boolean;
-  // barcode
-  allow_manual_entry?: boolean;
-  // date / time / datetime display format
-  date_format?: string;
-}
-
-interface FormSchema {
-  version: number;
-  title: string;
-  description?: string;
-  fields: FormField[];
-}
+type FormField = Omit<BaseField, "label" | "fields"> & { label: string; fields?: FormField[] };
+type FormSchema = Omit<BaseSchema, "fields" | "title"> & { title: string; fields: FormField[] };
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -101,10 +56,13 @@ const FIELD_TYPES = [
   { type: "repeat",           label: "Repeat",         category: "structure" },
   // Logic
   { type: "calculated",       label: "Calculated",     category: "logic" },
+  { type: "hidden",           label: "Hidden value",   category: "logic" },
   // Display
   { type: "note",             label: "Note",           category: "display" },
   { type: "divider",          label: "Divider",        category: "display" },
 ];
+
+const NONE = new Set<string>();
 
 const FIELD_TYPE_LABEL = Object.fromEntries(FIELD_TYPES.map((f) => [f.type, f.label]));
 
@@ -116,7 +74,7 @@ const FIELD_CATEGORIES: { label: string; types: string[] }[] = [
   { label: "Media",       types: ["photo", "audio", "signature", "file"] },
   { label: "Scan",        types: ["barcode"] },
   { label: "Structure",   types: ["group", "repeat"] },
-  { label: "Logic",       types: ["calculated"] },
+  { label: "Logic",       types: ["calculated", "hidden"] },
   { label: "Display",     types: ["note", "divider"] },
 ];
 
@@ -155,15 +113,10 @@ function buildPreviewValues(fields: FormField[]): Record<string, any> {
   return vals;
 }
 
-/** Convert a human label into a lowercase snake_case value for select options. */
-function slugifyOption(label: string): string {
-  return label.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/, "") || "option";
-}
-
-/** Convert a field label into a field ID slug. */
+/** Convert a field label into a field ID. */
 function slugifyLabel(label: string): string {
-  const slug = label.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/, "");
-  return /^\d/.test(slug) ? `f_${slug}` : slug || "";
+  const s = slug(label);
+  return /^\d/.test(s) ? `f_${s}` : s;
 }
 
 /** Derive a unique field ID from a label, avoiding conflicts with existing IDs. */
@@ -180,10 +133,7 @@ function deriveUniqueId(label: string, existingIds: string[], excludeId?: string
 /** Flatten all fields (including nested group/repeat children) into a single list. */
 function getAllFields(fields: FormField[]): FormField[] {
   const result: FormField[] = [];
-  for (const f of fields) {
-    result.push(f);
-    if (f.fields && f.fields.length > 0) result.push(...f.fields);
-  }
+  for (const f of fields) result.push(f, ...getAllFields(f.fields ?? []));
   return result;
 }
 
@@ -207,9 +157,13 @@ export default function FormBuilderPage() {
   // hasDraft — a draft_version_id exists alongside the published version
   const [hasDraft, setHasDraft] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState("");
+  const [trying, setTrying] = useState(false);
+  const [publishedCodes, setPublishedCodes] = useState<Record<string, Set<string>>>({});
+  const [publishedIds, setPublishedIds] = useState<Set<string>>(NONE);
   const [loading, setLoading] = useState(true);
   const [publishing, setPublishing] = useState(false);
-  const [leftTab, setLeftTab] = useState<"fields" | "versions">("fields");
+  const [leftTab, setLeftTab] = useState<"fields" | "versions" | "languages">("fields");
   const [versions, setVersions] = useState<Array<{id: string; version_num: number; published_at: string | null; is_current: boolean; is_draft: boolean; submission_count: number}>>([]);
   const [versionsLoading, setVersionsLoading] = useState(false);
   const [currentVersionSubmissions, setCurrentVersionSubmissions] = useState(0);
@@ -251,6 +205,9 @@ export default function FormBuilderPage() {
         setIsPublished(res.data.is_published ?? false);
         setHasDraft(res.data.has_draft ?? false);
         setFormName(res.data.name ?? "form");
+        const live = getAllFields(res.data.published_schema?.fields ?? []);
+        setPublishedIds(new Set(live.map((f) => f.id)));
+        setPublishedCodes(Object.fromEntries(live.map((f) => [f.id, new Set((f.options ?? []).map((o) => o.value))])));
         // Load submission count for the current version to show warning
         try {
           const versRes = await api.get(`/forms/${formId}/versions`);
@@ -281,8 +238,9 @@ export default function FormBuilderPage() {
       setSaving(true);
       try {
         await api.put(`/forms/${formId}`, { schema_json: schema });
-      } catch {
-        // silent
+        setSaveError("");
+      } catch (e) {
+        setSaveError(errorText(e, "Couldn't save."));
       } finally {
         setSaving(false);
       }
@@ -380,7 +338,8 @@ export default function FormBuilderPage() {
     const allIds = getAllFields(schema.fields).map((f) => f.id);
     const newId = `${original.id}_copy`;
     const uniqueId = allIds.includes(newId) ? `${original.id}_${Date.now()}` : newId;
-    const copy = { ...original, id: uniqueId };
+    const stamp = Date.now();
+    const copy = { ...original, id: uniqueId, ...(original.fields && { fields: original.fields.map((f, i) => ({ ...f, id: `${f.id}_${stamp + i}` })) }) };
     const newFields = [...schema.fields];
     newFields.splice(idx + 1, 0, copy);
     setSchema((prev) => ({ ...prev, fields: newFields }));
@@ -482,6 +441,16 @@ export default function FormBuilderPage() {
     if (!file) return;
     // Reset so the same file can be re-imported after edits
     e.target.value = "";
+    if (/\.xlsx$/i.test(file.name)) {
+      const body = new FormData();
+      body.append("file", file);
+      const before = schema;
+      api.post("/xlsform/import", body).then(({ data }) => {
+        setSchema(data.schema); setSelectedIdx(null); setActiveGroupIdx(null); setSelectedNestedIdx(null); setImportError(null);
+        toast(data.report.length ? `Imported. ${data.report.length} thing${data.report.length === 1 ? "" : "s"} to check: ${data.report[0].question}: ${data.report[0].message}` : "Imported.", "success", { label: "Undo", run: () => setSchema(before) });
+      }).catch((err) => setImportError(errorText(err, "That file couldn't be read.")));
+      return;
+    }
     const reader = new FileReader();
     reader.onload = (ev) => {
       try {
@@ -522,6 +491,9 @@ export default function FormBuilderPage() {
   const editingField: FormField | null = editingIsNested
     ? (schema.fields[activeGroupIdx!]?.fields?.[selectedNestedIdx!] ?? null)
     : selectedField;
+  const locked = !isEditable || !!previewVersion;
+  const patchEditing = (patch: Partial<BaseField>) => updateEditingField(patch as Partial<FormField>);
+  const allIds = getAllFields(schema.fields).map((f) => f.id);
   const editingGroupField = activeGroupIdx !== null ? schema.fields[activeGroupIdx] ?? null : null;
 
   return (
@@ -564,13 +536,13 @@ export default function FormBuilderPage() {
             </div>
           </div>
           <div className="flex items-center gap-2">
-            {saving && <span className="text-xs text-gray-400 mr-1">Saving…</span>}
+            {saving ? <span className="text-xs text-gray-600 mr-1">Saving…</span> : saveError && <span role="alert" title={saveError} className="mr-1 max-w-xs truncate text-xs font-semibold text-red-700">Not saved: {saveError}</span>}
 
             {/* Hidden file input for JSON import */}
             <input
               ref={importInputRef}
               type="file"
-              accept=".json,application/json"
+              accept=".json,.xlsx"
               className="hidden"
               onChange={handleImportFile}
             />
@@ -580,7 +552,7 @@ export default function FormBuilderPage() {
               <button
                 onClick={() => importInputRef.current?.click()}
                 className="group flex items-center gap-1.5 px-2.5 py-2 border border-gray-300 hover:border-gray-400 hover:bg-gray-50 text-gray-500 hover:text-gray-700 rounded-lg transition-all duration-150"
-                title="Import schema from .json"
+                title="Replace the questions with those of a .json or Kobo/ODK .xlsx file"
               >
                 <Upload size={15} className="flex-shrink-0" />
                 <span className="max-w-0 overflow-hidden opacity-0 group-hover:max-w-[80px] group-hover:opacity-100 transition-all duration-150 text-sm font-medium whitespace-nowrap">
@@ -589,6 +561,10 @@ export default function FormBuilderPage() {
               </button>
             )}
             {importError && <span className="text-xs text-red-500">{importError}</span>}
+
+            {schema.fields.length > 0 && !previewVersion && (
+              <button onClick={() => { localStorage.removeItem(`qb.try.${formId}`); setTrying(true); }} className="btn-ghost"><Play size={14} /> Try it</button>
+            )}
 
             {/* Save draft — icon only, label slides in on hover */}
             {isEditable && !previewVersion && (
@@ -695,11 +671,12 @@ export default function FormBuilderPage() {
             <div className="flex items-center gap-3 min-w-0">
               <Smartphone size={17} className="text-brand-200 flex-shrink-0" />
               <div className="min-w-0">
-                <p className="text-sm font-semibold">Your form is live! Next: collect data on your phone.</p>
-                <p className="text-xs text-brand-200 mt-0.5">Download the Questbee app, pair your device in Settings, and start filling this form.</p>
+                <p className="text-sm font-semibold">The form is live. Collect with the phone app, or in any browser.</p>
+                <p className="text-xs text-brand-200 mt-0.5">Phones paired with this server get it on their next sync. To let anyone answer, open a public link on the study page.</p>
               </div>
             </div>
             <div className="flex items-center gap-2 flex-shrink-0">
+              <a href={`/forms/${formId}/fill`} className="px-3 py-1.5 bg-white text-brand-700 text-xs font-semibold rounded-lg hover:bg-brand-50">Fill it in here</a>
               <a
                 href="https://github.com/Questbee/app/releases/latest"
                 target="_blank"
@@ -741,9 +718,17 @@ export default function FormBuilderPage() {
               >
                 Versions
               </button>
+              <button
+                onClick={() => setLeftTab("languages")}
+                className={`flex-1 py-2 text-xs font-semibold transition-colors ${leftTab === "languages" ? "text-brand-600 border-b-2 border-brand-600" : "text-gray-400 hover:text-gray-600"}`}
+              >
+                Languages
+              </button>
             </div>
 
-            {leftTab === "fields" ? (
+            {leftTab === "languages" ? (
+              <LanguagesPanel fields={schema.fields} languages={schema.languages ?? []} main={schema.default_language ?? ""} locked={locked} onChange={(p) => setSchema((s) => ({ ...s, ...p }))} />
+            ) : leftTab === "fields" ? (
               <>
                 {/* Group mode context banner */}
                 {activeGroupIdx !== null && (
@@ -850,6 +835,7 @@ export default function FormBuilderPage() {
               </>
             ) : (
               <div className="p-3 overflow-y-auto flex-1">
+                <button onClick={() => download(`/forms/${formId}/xlsform`, "form.xlsx").catch(() => toast("Couldn't export the form.", "error"))} title="Opens in KoboToolbox, ODK and Excel" className="btn-ghost mb-3 w-full justify-center text-xs"><FileSpreadsheet size={13} /> Export as XLSForm</button>
                 {/* New Draft button — only when published and no active draft */}
                 {isPublished && !hasDraft && (
                   <button
@@ -1193,7 +1179,7 @@ export default function FormBuilderPage() {
                 )}
 
                 {/* Required */}
-                {!["note", "calculated", "divider", "group"].includes(editingField.type) && (
+                {!["note", "calculated", "divider", "group", "hidden"].includes(editingField.type) && (
                   <div className="flex items-center gap-2">
                     <input
                       type="checkbox"
@@ -1228,9 +1214,8 @@ export default function FormBuilderPage() {
                           : "— Hidden (with current defaults)"}
                       </p>
                     )}
-                    <p className="text-xs text-gray-400 mt-1">
-                      Leave blank to always show. Example: <code>age &gt;= 18</code>
-                    </p>
+                    <RuleCheck rule={editingField.relevant} fields={allIds} />
+                    <RuleHelp />
                     {/* Available field IDs reference */}
                     {(() => {
                       const otherFields = getAllFields(schema.fields).filter(
@@ -1314,7 +1299,7 @@ export default function FormBuilderPage() {
                 )}
 
                 {/* Default value */}
-                {["text", "number", "email", "phone", "date", "time", "datetime"].includes(editingField.type) && (
+                {["text", "number", "email", "phone", "date", "time", "datetime", "hidden"].includes(editingField.type) && (
                   <div>
                     <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1">
                       Default value
@@ -1361,9 +1346,9 @@ export default function FormBuilderPage() {
                       className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 disabled:bg-gray-50 font-mono"
                       placeholder="e.g. adults + children"
                     />
-                    <p className="text-xs text-gray-400 mt-1">
-                      Use field IDs and +, -, *, / operators. Not shown to users.
-                    </p>
+                    <RuleCheck rule={editingField.expression} fields={allIds} />
+                    <p className="mt-1 text-xs text-gray-600">Recalculated as people answer. With a label, they see the result.</p>
+                    <RuleHelp />
                     {(() => {
                       const numericFields = getAllFields(schema.fields).filter(
                         (f) => f.id !== editingField.id && ["number", "calculated"].includes(f.type)
@@ -1398,58 +1383,11 @@ export default function FormBuilderPage() {
                   </div>
                 )}
 
-                {/* Options for select types */}
-                {(editingField.type === "select_one" || editingField.type === "select_multiple") && (
-                  <div>
-                    <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">
-                      Options
-                    </label>
-                    <div className="space-y-2">
-                      {(editingField.options ?? []).map((opt, oi) => (
-                        <div key={oi} className="flex flex-col gap-0.5">
-                          <div className="flex items-center gap-2">
-                          <input
-                            type="text"
-                            value={opt.label}
-                            onChange={(e) => {
-                              if (!isEditable || previewVersion) return;
-                              const opts = [...(editingField.options ?? [])];
-                              opts[oi] = { label: e.target.value, value: slugifyOption(e.target.value) };
-                              updateEditingField({ options: opts });
-                            }}
-                            className="flex-1 px-2 py-1.5 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 disabled:bg-gray-50"
-                            disabled={!isEditable || !!previewVersion}
-                            placeholder={`Option ${oi + 1}`}
-                          />
-                          <button
-                            onClick={() => {
-                              if (!isEditable || previewVersion) return;
-                              const opts = (editingField.options ?? []).filter((_, i) => i !== oi);
-                              updateEditingField({ options: opts });
-                            }}
-                            disabled={!isEditable || !!previewVersion || (editingField.options?.length ?? 0) <= 1}
-                            className="p-1 text-red-400 hover:text-red-600 disabled:opacity-30"
-                          >
-                            <X size={14} />
-                          </button>
-                          </div>
-                          <p className="text-xs font-mono text-gray-400 pl-1">id: {opt.value}</p>
-                        </div>
-                      ))}
-                    </div>
-                    {isEditable && !previewVersion && (
-                      <button
-                        onClick={() => {
-                          const opts = [...(editingField.options ?? [])];
-                          opts.push({ value: `option_${opts.length + 1}`, label: `Option ${opts.length + 1}` }); // value updated when user types label
-                          updateEditingField({ options: opts });
-                        }}
-                        className="mt-2 text-sm text-brand-600 hover:text-brand-700 font-medium"
-                      >
-                        + Add option
-                      </button>
-                    )}
-                  </div>
+                {editingField.type.startsWith("select_") && (
+                  <OptionsEditor field={editingField} locked={locked} onChange={patchEditing} published={publishedCodes[editingField.id] ?? NONE} />
+                )}
+                {!["note", "group", "repeat", "calculated"].includes(editingField.type) && (
+                  <LimitsEditor field={editingField} locked={locked} onChange={patchEditing} />
                 )}
 
                 {/* Group properties — only when the group itself is selected (not a nested field) */}
@@ -1522,73 +1460,6 @@ export default function FormBuilderPage() {
                       Use the field palette on the left to add fields to this repeat.
                     </div>
                   </>
-                )}
-
-                {/* select_one_other options */}
-                {editingField.type === "select_one_other" && (
-                  <div>
-                    <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">
-                      Options
-                    </label>
-                    <div className="space-y-2">
-                      {(editingField.options ?? []).map((opt, oi) => (
-                        <div key={oi} className="flex flex-col gap-0.5">
-                          <div className="flex items-center gap-2">
-                          <input
-                            type="text"
-                            value={opt.label}
-                            onChange={(e) => {
-                              if (!isEditable || previewVersion) return;
-                              const opts = [...(editingField.options ?? [])];
-                              opts[oi] = { label: e.target.value, value: slugifyOption(e.target.value) };
-                              updateEditingField({ options: opts });
-                            }}
-                            disabled={!isEditable || !!previewVersion}
-                            className="flex-1 px-2 py-1.5 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 disabled:bg-gray-50"
-                            placeholder={`Option ${oi + 1}`}
-                          />
-                          <button
-                            onClick={() => {
-                              if (!isEditable || previewVersion) return;
-                              const opts = (editingField.options ?? []).filter((_, i) => i !== oi);
-                              updateEditingField({ options: opts });
-                            }}
-                            disabled={!isEditable || !!previewVersion || (editingField.options?.length ?? 0) <= 1}
-                            className="p-1 text-red-400 hover:text-red-600 disabled:opacity-30"
-                          >
-                            <X size={14} />
-                          </button>
-                          </div>
-                          <p className="text-xs font-mono text-gray-400 pl-1">id: {opt.value}</p>
-                        </div>
-                      ))}
-                    </div>
-                    {isEditable && !previewVersion && (
-                      <button
-                        onClick={() => {
-                          const opts = [...(editingField.options ?? [])];
-                          opts.push({ value: `option_${opts.length + 1}`, label: `Option ${opts.length + 1}` }); // value updated when user types label
-                          updateEditingField({ options: opts });
-                        }}
-                        className="mt-2 text-sm text-brand-600 hover:text-brand-700 font-medium"
-                      >
-                        + Add option
-                      </button>
-                    )}
-                    <div className="mt-3">
-                      <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1">
-                        &ldquo;Other&rdquo; field label
-                      </label>
-                      <input
-                        type="text"
-                        value={editingField.other_text_label ?? ""}
-                        onChange={(e) => isEditable && !previewVersion && updateEditingField({ other_text_label: e.target.value || undefined })}
-                        disabled={!isEditable || !!previewVersion}
-                        className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 disabled:bg-gray-50"
-                        placeholder="Other (please specify)"
-                      />
-                    </div>
-                  </div>
                 )}
 
                 {/* Photo properties */}
@@ -1719,6 +1590,8 @@ export default function FormBuilderPage() {
                   </div>
                 )}
 
+                <TranslationsEditor field={editingField} locked={locked} onChange={patchEditing} languages={schema.languages ?? []} />
+
                 {/* Field ID — editable */}
                 <div className="pt-2 border-t border-gray-100">
                   <label className="block text-xs font-semibold text-gray-400 uppercase tracking-wide mb-1">
@@ -1735,6 +1608,7 @@ export default function FormBuilderPage() {
                     disabled={!isEditable || !!previewVersion}
                     className="w-full px-2 py-1.5 border border-gray-200 rounded-lg text-xs font-mono text-gray-600 focus:outline-none focus:ring-2 focus:ring-brand-500 disabled:bg-gray-50"
                   />
+                  {isPublished && publishedIds.has(editingField.id) && <p className="mt-1 text-xs text-gray-600">Answers already use this ID. Changing it starts a new column in the data.</p>}
                   <p className="text-xs text-gray-400 mt-1">Used in relevance expressions.</p>
                 </div>
               </div>
@@ -1742,6 +1616,17 @@ export default function FormBuilderPage() {
           </aside>
         </div>
       </div>
+      {trying && (
+        <div className="fixed inset-0 z-50 overflow-y-auto bg-gray-50">
+          <div className="sticky top-0 z-10 flex items-center justify-between gap-3 bg-moss-950 px-5 py-3 text-sm text-white">
+            <span><strong>Trying the form.</strong> Nothing you send here is saved.</span>
+            <button className="btn-ghost" onClick={() => setTrying(false)}>Back to editing</button>
+          </div>
+          <div className="mx-auto max-w-2xl px-4 py-8">
+            <FormRunner name={formName} schema={{ ...schema, settings: { ...schema.settings, show_progress_bar: false } }} draftKey={`qb.try.${formId}`} thanks="That's what people will see. Nothing was saved." onSend={async () => ({ left: [] })} />
+          </div>
+        </div>
+      )}
     </div>
   );
 }
