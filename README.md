@@ -62,7 +62,21 @@ Most field tools stop at a spreadsheet. Questbee carries on: it points out the r
 
 ## Quickstart
 
-**Requirements:** Docker and Docker Compose.
+**Windows 10 or 11**
+
+1. Install [Docker Desktop](https://www.docker.com/products/docker-desktop/) and open it once.
+2. [Download the ZIP](https://github.com/Questbee/community/archive/refs/heads/main.zip), right-click it, choose **Extract All**, and put the folder where it can stay.
+3. Double-click **install.bat** and answer its questions. If Windows says it protected your PC, click **More info**, then **Run anyway**.
+
+**Mac**
+
+Install [Docker Desktop](https://www.docker.com/products/docker-desktop/) and open it once. Then in Terminal:
+
+```bash
+curl -fsSL https://github.com/Questbee/community/archive/main.tar.gz | tar xz && cd community-main && ./questbee install
+```
+
+**Linux**
 
 ```bash
 git clone https://github.com/Questbee/community.git
@@ -70,9 +84,9 @@ cd community
 ./questbee install
 ```
 
-The setup wizard checks Docker, prompts for your admin email and password, generates strong random secrets, writes your `.env`, and starts all containers automatically.
+Python and Git are optional: without them the installer downloads what it needs.
 
-> **Windows:** run `questbee install` from Command Prompt, or double-click `questbee.bat`.
+The setup wizard checks Docker, prompts for your admin email and password, generates strong random secrets, writes your `.env`, and starts all containers automatically.
 
 When it's ready, the terminal prints two links to open the dashboard:
 
