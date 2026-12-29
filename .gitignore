@@ -45,3 +45,6 @@ logs/
 
 # Internal documentation (AI-generated, not for public repo)
 docs/
+
+# private Python for computers without one
+.tools/

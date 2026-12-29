@@ -30,6 +30,10 @@ def _supports_color():
 
 _COLOR = _supports_color()
 
+for _stream in (sys.stdout, sys.stderr):          # ✓ and accents, also when Windows redirects the output
+    if hasattr(_stream, "reconfigure"):
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+
 def _c(text, code): return f"\033[{code}m{text}\033[0m" if _COLOR else text
 def green(t):  return _c(t, "32")
 def yellow(t): return _c(t, "33")
@@ -47,6 +51,13 @@ def step(n, msg): print(f"\n{bold(str(n) + '.')} {msg}")
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
 HERE = Path(__file__).parent.resolve()
+
+# Files are always UTF-8 with Unix line endings: Windows would otherwise use its own.
+def _read(path) -> str:
+    return path.read_text(encoding="utf-8")
+
+def _write(path, text: str):
+    path.write_bytes(text.encode("utf-8"))
 
 def run(cmd, check=True):
     subprocess.run(cmd, shell=True, check=check, cwd=HERE)
@@ -140,6 +151,23 @@ def ensure_git():
         print(f"  Install Git from: {cyan('https://git-scm.com/downloads')}")
     sys.exit(1)
 
+def _get_latest():
+    """Bring this folder up to date: with git if it was cloned, else by download."""
+    if (HERE / ".git").exists():
+        ensure_git()
+        run("git pull origin main")
+        return
+    import shutil, tarfile, tempfile
+    info("Downloading the latest version…")
+    with tempfile.TemporaryDirectory() as tmp:
+        file = Path(tmp) / "latest.tar.gz"
+        subprocess.run(["curl", "-fsSL", "-o", str(file),
+                        "https://github.com/Questbee/community/archive/refs/heads/main.tar.gz"], check=True)
+        with tarfile.open(file) as t:
+            t.extractall(tmp)
+        new = next(p for p in Path(tmp).iterdir() if p.is_dir())
+        shutil.copytree(new, HERE, dirs_exist_ok=True)   # your settings and data are not in it
+
 # ── Network ───────────────────────────────────────────────────────────────────
 
 def get_local_ips():
@@ -225,14 +253,14 @@ def cmd_install():
     local_ip = ips[0] if ips else "localhost"
 
     # Build .env from .env.example, replacing placeholder values line-by-line
-    lines = env_example.read_text().splitlines()
+    lines = _read(env_example).splitlines()
     _set_env_value(lines, "DB_PASSWORD",          db_password)
     _set_env_value(lines, "SECRET_KEY",            secret_key)
     _set_env_value(lines, "ADMIN_EMAIL",           admin_email)
     _set_env_value(lines, "ADMIN_PASSWORD",        admin_password)
     _set_env_value(lines, "ALLOWED_ORIGINS",       f"http://localhost:3000,http://{local_ip}:3000")
     _set_env_value(lines, "NEXT_PUBLIC_API_URL",   "http://localhost:8000/api/v1")
-    env_file.write_text("\n".join(lines) + "\n")
+    _write(env_file, "\n".join(lines) + "\n")
     ok(".env saved.")
 
     step(3, "Starting Questbee…")
@@ -290,16 +318,13 @@ def cmd_status():
 def cmd_update():
     print(f"\n{bold('Questbee — Update')}\n")
 
-    step(1, "Checking Git…")
-    ensure_git()
+    step(1, "Pulling latest version…")
+    _get_latest()
 
-    step(2, "Pulling latest version…")
-    run("git pull origin main")
-
-    step(3, "Rebuilding images…")
+    step(2, "Rebuilding images…")
     run("docker compose build")
 
-    step(4, "Restarting…")
+    step(3, "Restarting…")
     _export_lan_ip()
     run("docker compose up -d")
 

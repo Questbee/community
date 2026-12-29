@@ -1,0 +1,68 @@
+# Checks the installer on Windows and macOS, and does a complete install with
+# Docker on a Mac.
+name: Windows and Mac
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md", "**.html", "**.jpg", "**.png"]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  installer:
+    name: installer · ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: The command starts (Windows)
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: call questbee.bat help
+
+      - name: The command starts on a computer without Python (Windows)
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          set "PATH=%SystemRoot%\System32;%SystemRoot%;%SystemRoot%\System32\WindowsPowerShell\v1.0"
+          call questbee.bat help || exit /b 1
+          if not exist .tools\uv.exe exit /b 1
+
+      - name: The command starts (Mac)
+        if: runner.os == 'macOS'
+        run: ./questbee help
+
+      - name: Install, with Docker replaced
+        shell: bash
+        env:
+          PYTHONUTF8: "0"
+        run: $([ "$RUNNER_OS" = Windows ] && echo python || echo python3) tests/check_installer.py
+
+  complete:
+    name: complete install · Mac with Docker
+    runs-on: macos-15-intel      # the only GitHub Macs that can run Docker
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Docker
+        run: |
+          brew install -q colima docker docker-compose
+          mkdir -p ~/.docker/cli-plugins
+          ln -sfn "$(brew --prefix)/opt/docker-compose/bin/docker-compose" ~/.docker/cli-plugins/docker-compose
+          colima start --cpu 4 --memory 8 --disk 40
+      - name: Install
+        run: printf 'ana@example.com\nPrueba-123\nPrueba-123\n' | ./questbee install
+      - name: It answers
+        run: |
+          for i in $(seq 60); do curl -fsSL -o /dev/null http://localhost:3000/ && exit 0; sleep 3; done
+          docker compose ps; docker compose logs --tail 60; exit 1
+      - name: Stop and start again
+        run: |
+          ./questbee stop && ./questbee start && ./questbee status
+          for i in $(seq 60); do curl -fsSL -o /dev/null http://localhost:3000/ && exit 0; sleep 3; done
+          exit 1
