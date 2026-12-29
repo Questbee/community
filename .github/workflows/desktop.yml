@@ -1,5 +1,6 @@
 # Checks the installer on Windows and macOS, and does a complete install with
-# Docker on a Mac.
+# Docker on Linux. The same on a Mac takes over an hour there, so it only runs
+# when started by hand (Actions > Windows and Mac > Run workflow).
 name: Windows and Mac
 
 on:
@@ -29,7 +30,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: cmd
         run: |
-          set "PATH=%SystemRoot%\System32;%SystemRoot%;%SystemRoot%\System32\WindowsPowerShell\v1.0"
+          set "PATH=%SystemRoot%\System32;%SystemRoot%\System32\WindowsPowerShell\v1.0"
           call questbee.bat help || exit /b 1
           if not exist .tools\uv.exe exit /b 1
 
@@ -44,9 +45,28 @@ jobs:
         run: $([ "$RUNNER_OS" = Windows ] && echo python || echo python3) tests/check_installer.py
 
   complete:
+    name: complete install · Docker
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install
+        run: printf 'ana@example.com\nPrueba-123\nPrueba-123\n' | ./questbee install
+      - name: It answers
+        run: |
+          for i in $(seq 60); do curl -fsSL -o /dev/null http://localhost:3000/ && exit 0; sleep 3; done
+          docker compose ps; docker compose logs --tail 60; exit 1
+      - name: Stop and start again
+        run: |
+          ./questbee stop && ./questbee start && ./questbee status
+          for i in $(seq 60); do curl -fsSL -o /dev/null http://localhost:3000/ && exit 0; sleep 3; done
+          exit 1
+
+  complete-mac:
+    if: github.event_name == 'workflow_dispatch'
     name: complete install · Mac with Docker
     runs-on: macos-15-intel      # the only GitHub Macs that can run Docker
-    timeout-minutes: 60
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@v4
       - name: Docker
