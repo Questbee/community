@@ -53,7 +53,7 @@ Back up first, then run `./questbee update`. Migration `007` runs by itself when
 
 If you use the production override, add `COMPOSE_FILE=docker-compose.yml:docker-compose.prod.yml` to `.env`, so `./questbee update` uses it too. It needs Docker Compose 2.24.4 or newer. A reverse proxy running in another container must now join the `external` network or run on the host, because the ports answer only on `127.0.0.1`.
 
-Version 1.0 of the Android app still pairs, downloads forms and sends records to this server. It has limits that can cost you data, so until app 2.0 is out, try each form on a phone first and avoid these in forms for the app:
+Version 1.0 of the Android app still pairs, downloads forms and sends records to this server. It has limits that can cost you data. [App 2.0](https://github.com/Questbee/app/releases/latest) removes them: install it over the old one, without uninstalling first. On phones that still have version 1.0, avoid these:
 - **Single choice with "Other".** The app doesn't show the question. If it is required, the form can't be sent. The soil, household and archaeology templates have one: change it to a single choice plus a text question.
 - **Rules beyond simple comparisons**, such as `not(...)`, comparing dates or two questions, functions, or accented question ids. The question may stay hidden, or show when it shouldn't.
 - **Calculations with functions**, such as `round(...)`, come out empty, and a missing number counts as zero. The litter template has one.
