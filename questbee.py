@@ -316,6 +316,7 @@ def cmd_status():
 
 
 def cmd_update():
+    _check_installed()
     print(f"\n{bold('Questbee — Update')}\n")
 
     step(1, "Pulling latest version…")
